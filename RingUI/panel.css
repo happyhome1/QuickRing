@@ -1169,3 +1169,34 @@ button.urgent,
   padding: 3px;
   color: var(--accent);
 }
+
+/* Match the native Win32 hit regions, including scaled and portrait displays.
+   A modal dialog is in the browser's top layer, outside the stage transform. */
+.quickring-win #dial-preview {
+  --u: 1px;
+}
+.quickring-win .stage,
+.quickring-win .layout {
+  width: 1040px;
+  height: 550px;
+}
+.quickring-win .stage {
+  transform: scale(var(--desktop-scale));
+  transform-origin: top left;
+}
+.quickring-win .layout {
+  gap: 32px;
+}
+.quickring-win .library {
+  width: 500px;
+  height: 488px;
+  padding: 0 21px 12px;
+}
+.quickring-win dialog {
+  width: 374px;
+  max-width: 460px;
+  max-height: 440px;
+  margin-left: var(--dialog-left);
+  transform: scale(var(--desktop-scale));
+  transform-origin: center left;
+}

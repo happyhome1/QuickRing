@@ -200,6 +200,12 @@ do {
                     fflush(stdout)
                     continue
                 }
+                if line == "TEST_DIRECTORY" {
+                    let result = try SimulatedHost.request(["op": "tests.directory"]) ?? [:]
+                    print(LocalProtocol.reply(result, info: app.info()))
+                    fflush(stdout)
+                    continue
+                }
                 let object = try LocalProtocol.decode(line)
                 let value: Object
                 switch object["op"] as? String {

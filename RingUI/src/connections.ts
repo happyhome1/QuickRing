@@ -74,7 +74,9 @@ async function drawCalendars(token: number) {
           calendarHint(
             service === "apple"
               ? "正在读取系统日历，请留意权限提示…"
-              : "正在连接飞书，授权过期时请在浏览器中确认…"
+              : isWindows
+                ? "正在通过官方 lark-cli 读取可写日历…"
+                : "正在连接飞书，授权过期时请在浏览器中确认…"
           )
         )
         try {
@@ -117,7 +119,13 @@ async function drawCalendars(token: number) {
     connectButton.setAttribute("aria-label", (target.connected ? "核对与更换" : "连接") + providers[service])
     row.append(connectButton)
   }
-  area.append(calendarHint("每次只操作所选目标。Apple 日历是否同步到其他设备，取决于所选账户。"))
+  area.append(
+    calendarHint(
+      isWindows
+        ? "在这台电脑上配置飞书后即可连接。使用 Apple 日历等其他服务时，可在待办里导出 .ics 再手动导入。"
+        : "每次只操作所选目标。Apple 日历是否同步到其他设备，取决于所选账户。"
+    )
+  )
   content.append(
     area,
     box("footer", label("没有自动上传或补发"), box("spacer"), btn("完成", "primary", back))
@@ -132,6 +140,28 @@ async function drawSchedule(token: number) {
   const area = scrollBox("connections")
   const detail = box("calendar-preview", make("h2", "", preview.title), label(preview.period, "hint"))
   area.append(detail)
+  if (isWindows && preview.eligible) {
+    const saveFile = () =>
+      exclusive(async () => {
+        const result = await rpc<{ completed: boolean }>("calendar.export", record)
+        if (result.completed) notifyUser("已保存 .ics 文件，未发送日程")
+      })
+    area.append(
+      box(
+        "calendar-group",
+        box(
+          "row",
+          box(
+            "calendar-account",
+            make("strong", "", "日历文件"),
+            label("保存到本机，手动导入其他日历", "hint")
+          ),
+          box("spacer"),
+          btn("导出 .ics", "mini", saveFile, "folder")
+        )
+      )
+    )
+  }
   if (!preview.eligible)
     area.append(calendarHint("要创建日程，请先将待办设为定时或全天并保存。可以单独撤销之前发出的日程。"))
   for (const target of preview.targets) {

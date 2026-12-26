@@ -44,3 +44,12 @@ xcuserdata/
 credentials*.json
 client_secret*.json
 token*.json
+
+# Generated Windows resources and binaries
+/Windows/assets/
+/Windows/*.syso
+/Windows/*.exe
+/Windows/*.test
+/Windows/*.test.exe
+/Windows/*.pdb
+/Windows/Tools/

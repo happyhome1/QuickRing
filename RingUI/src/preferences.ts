@@ -13,7 +13,7 @@ function drawWelcome() {
   heading("光圈", "QuickRing")
   const intro = box(
     "intro",
-    label("QUICKRING   /   0.2", "kicker"),
+    label(isWindows ? "QUICKRING   /   WINDOWS" : "QUICKRING   /   0.2", "kicker"),
     make("h2", "", "先把想到的事记下来。"),
     make("p", "", "安排今天的待办，随手收录灵感，或从轮盘里复制一条常用提示词。")
   )
@@ -34,7 +34,9 @@ function drawWelcome() {
     label(
       meta.vault.needsAccess
         ? "上次的 Obsidian 目录不可用，请重新授权。"
-        : "日历默认不上传，每次同步由你确认。"
+        : isWindows
+          ? "Ctrl + Alt + Q 唤起光圈 · 日历同步逐条确认"
+          : "日历默认不上传，每次同步由你确认。"
     )
   )
   content.append(intro, foot)
@@ -95,13 +97,21 @@ function prefSelect(
     })
   return select
 }
-const shortcutNames = {
-  ctrlOptionQ: "⌃ ⌥ Q",
-  ctrlShiftSpace: "⌃ ⇧ 空格",
-  optionShiftSpace: "⌥ ⇧ 空格",
-  ctrlOptionSpace: "⌃ ⌥ 空格",
-  none: "关闭",
-}
+const shortcutNames = isWindows
+  ? {
+      ctrlOptionQ: "Ctrl + Alt + Q",
+      ctrlShiftSpace: "Ctrl + Shift + 空格",
+      optionShiftSpace: "Alt + Shift + 空格",
+      ctrlOptionSpace: "Ctrl + Alt + 空格",
+      none: "关闭",
+    }
+  : {
+      ctrlOptionQ: "⌃ ⌥ Q",
+      ctrlShiftSpace: "⌃ ⇧ 空格",
+      optionShiftSpace: "⌥ ⇧ 空格",
+      ctrlOptionSpace: "⌃ ⌥ 空格",
+      none: "关闭",
+    }
 function drawSettings() {
   heading("偏好设置")
   const section = (title: string) => make("h3", "section-title", title)
@@ -142,7 +152,7 @@ function drawSettings() {
     prefRow(
       "日历同步",
       btn("管理日历", "mini", () => go({ view: "calendars" }, true), "calendar"),
-      "飞书、Apple · 逐条确认"
+      isWindows ? "飞书逐条确认 · 导出 .ics" : "飞书、Apple · 逐条确认"
     )
   )
   if (meta.space) {
@@ -259,7 +269,12 @@ function drawSettings() {
   )
   content.append(
     area,
-    box("footer", label("QuickRing · 0.2"), box("spacer"), btn("退出应用", "plain", quitApp))
+    box(
+      "footer",
+      label(isWindows ? "QuickRing · Windows" : "QuickRing · 0.2"),
+      box("spacer"),
+      btn("退出应用", "plain", quitApp)
+    )
   )
   reveal(area)
 }

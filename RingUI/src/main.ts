@@ -203,17 +203,18 @@ async function onNative(event: UIEventName) {
 }
 function keydown(e: KeyboardEvent) {
   if (imeActive(e) || dialogBox.open || busy || !meta || folded || e.defaultPrevented) return
+  const command = isWindows ? e.ctrlKey && !e.altKey && !e.metaKey : e.metaKey
   if (e.key === "Escape") {
     e.preventDefault()
     if (firstEscape?.()) return
     run(stack.length ? back : fold)
-  } else if (e.metaKey && e.key === ",") {
+  } else if (command && e.key === ",") {
     e.preventDefault()
     run(settings)
-  } else if (e.metaKey && e.key === "Enter" && submitKey) {
+  } else if (command && e.key === "Enter" && submitKey) {
     e.preventDefault()
     if (!e.repeat) run(submitKey)
-  } else if (e.metaKey && /^[1-6]$/.test(e.key)) {
+  } else if (command && /^[1-6]$/.test(e.key)) {
     e.preventDefault()
     selectSymbol(Number(e.key) - 1)
   } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -233,7 +234,7 @@ async function startRing() {
   symbols.forEach((b, index) => {
     const title = names[index]
     find("span", b).textContent = title
-    b.title = title + "  ⌘" + (index + 1)
+    b.title = title + (isWindows ? "  Ctrl+" : "  ⌘") + (index + 1)
     b.setAttribute("aria-label", title)
   })
   motion = window.createRing(selectSymbol)

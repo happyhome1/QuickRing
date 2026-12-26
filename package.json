@@ -6,6 +6,10 @@
     "typecheck": "tsc -p RingUI --noEmit",
     "build:ui": "tsc -p RingUI",
     "build": "bash Scripts/build.sh",
+    "build:windows": "node Scripts/windows.cjs build",
+    "test:windows": "node Scripts/windows.cjs test",
+    "test:interop": "node Scripts/windows.cjs interop",
+    "prepare:windows": "node Scripts/windows.cjs prepare",
     "test": "bash Scripts/check.sh"
   },
   "devDependencies": {

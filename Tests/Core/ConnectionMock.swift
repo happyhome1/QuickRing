@@ -12,6 +12,8 @@ enum SimulatedHost {
     static func request(_ raw: Object) throws -> Object? {
         let service = (raw["service"] as? String).flatMap { CalendarService(rawValue: $0) }
         switch raw["op"] as? String {
+        case "tests.directory":
+            return ["path": directory.path]
         case "vault.pick":
             try fm.createDirectory(at: directory, withIntermediateDirectories: true)
             let result = try app.attachVault(VaultRoot(directory), createFolders: true)

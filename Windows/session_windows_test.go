@@ -1,0 +1,97 @@
+package main
+
+import (
+	_ "embed"
+	"os"
+	"runtime"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/wailsapp/go-webview2/pkg/edge"
+	"golang.org/x/sys/windows"
+)
+
+//go:embed session_test.js
+var sessionCheck string
+
+// Run on an interactive Windows desktop. The native panel stays hidden.
+// Only the WebView2 controller changes visibility, without stealing focus,
+// installing shortcuts, attaching the tray or interacting with other apps.
+func TestWindowsWebViewSession(t *testing.T) {
+	if os.Getenv("QUICKRING_WEBVIEW_TEST") != "1" {
+		t.Skip("set QUICKRING_WEBVIEW_TEST=1 to exercise WebView2 on a Windows desktop")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED|windows.COINIT_DISABLE_OLE1DDE); err != nil && err != syscall.Errno(1) {
+		t.Fatal(err)
+	}
+	base := t.TempDir()
+	h := &host{testing: true, testBase: base, testResult: "loading", ui: make(chan func(), 16), requests: make(chan envelope, 128)}
+	defer func() {
+		if err := h.finishDesktop(); err != nil {
+			t.Error(h.testResult, err)
+		}
+	}()
+	e, err := startEngine(base, testClock(), h, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := nativeCheck
+	nativeCheck = sessionCheck
+	defer func() { nativeCheck = old }()
+	const cycleMessage = 0x8081
+	count := 0
+	var slowest time.Duration
+	var previous time.Time
+	proc := func(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
+		if msg != cycleMessage {
+			return h.windowProc(hwnd, msg, wp, lp)
+		}
+		if h.window == nil || !h.ready || h.stopping {
+			return 0
+		}
+		if h.window.Hide() != nil || h.window.Show() != nil {
+			h.testResult = "controller"
+			post.Call(hwnd, wmStop, 1, 0)
+			return 0
+		}
+		h.layout()
+		now := time.Now()
+		if !previous.IsZero() {
+			slowest = max(slowest, now.Sub(previous))
+		}
+		previous = now
+		count++
+		h.send("show")
+		return 0
+	}
+	instance, _, _ := kernel.NewProc("GetModuleHandleW").Call(0)
+	h.hwnd, err = registerWindow(instance, 0, className+".Session."+uuid(), proc, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.cleanup()
+	h.anchor = cursorPos()
+	user.NewProc("SetTimer").Call(h.hwnd, 1, 90000, 0)
+	go h.serve(e)
+	defer close(h.requests)
+	if err := h.embed(base); err != nil {
+		t.Fatal(err)
+	}
+	h.window.MessageCallback = func(s string, web *edge.ICoreWebView2, args *edge.ICoreWebView2WebMessageReceivedEventArgs) {
+		if s == `{"test":"cycle"}` {
+			if origin, err := args.GetSource(); err == nil && origin == pageURL {
+				post.Call(h.hwnd, cycleMessage, 0, 0)
+			}
+			return
+		}
+		h.receive(s, web, args)
+	}
+	err = h.messageLoop()
+	t.Logf("cycles=%d longest interval=%s result=%s", count, slowest, h.testResult)
+	if err != nil || count != 150 || slowest > 5*time.Second || !h.guard.start.navigated {
+		t.Fatal("WebView2 session failed", err)
+	}
+}

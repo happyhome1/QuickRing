@@ -1,0 +1,6 @@
+# Keep resource digests and cross-platform fixtures stable when core.autocrlf is on.
+* text=auto eol=lf
+*.png binary
+*.icns binary
+*.ico binary
+*.zip binary

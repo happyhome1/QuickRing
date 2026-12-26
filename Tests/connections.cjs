@@ -1,3 +1,4 @@
+const windows = process.env.QUICKRING_WINDOWS_TEST === "1"
 const assert = require("node:assert/strict")
 const withPage = require("./bridge.cjs")
 
@@ -30,6 +31,16 @@ async function connections({ page: p, send, shot, messages }) {
     await p.waitForFunction(() => window.quickRingReady)
   }
   const events = () => messages.filter(([q]) => q.op === "calendar.perform")
+  if (windows) {
+    await p.keyboard.press("Control+,")
+    await view("settings")
+    assert.equal(
+      await p.getByLabel("全局快捷键", { exact: true }).locator("option:checked").textContent(),
+      "Ctrl + Alt + Q"
+    )
+    await p.keyboard.press("Escape")
+    await view("welcome")
+  }
   await button("接入 Obsidian").click()
   await view("tasks")
   assert.equal(await p.locator(".space-tag").textContent(), "Obsidian")
@@ -44,25 +55,36 @@ async function connections({ page: p, send, shot, messages }) {
   await shot("connected-tasks")
   await trigger.click()
   await view("schedule")
+  if (windows) {
+    await button("导出 .ics").click()
+    await view("schedule")
+    assert.equal(messages.filter(([q]) => q.op === "calendar.export").at(-1)[1].data.completed, true)
+    assert.equal(events().length, 0)
+  }
   await button("管理日历").click()
   await view("calendars")
-  await text("稍后配置授权").waitFor()
+  if (!windows) await text("稍后配置授权").waitFor()
   assert.equal(events().length, 0)
   await button("连接飞书").click()
   await text("个人安排").click()
-  await button("连接Apple 日历").click()
-  await text("选择日历 · 2 个可写").waitFor()
-  await assertLayout("choose account")
-  await shot("pick-calendar")
-  await text("家庭与创作").click()
-  await button("核对与更换Apple 日历").waitFor()
+  if (windows) {
+    await button("核对与更换飞书").waitFor()
+    assert.equal(await button("连接Apple 日历").count(), 0)
+  } else {
+    await button("连接Apple 日历").click()
+    await text("选择日历 · 2 个可写").waitFor()
+    await assertLayout("choose account")
+    await shot("pick-calendar")
+    await text("家庭与创作").click()
+    await button("核对与更换Apple 日历").waitFor()
+  }
   await view("calendars")
   await assertLayout("connected")
   await shot("calendars")
   await button("完成").click()
   await view("schedule")
   await button("创建日程").first().waitFor()
-  assert.equal(await button("创建日程").count(), 2)
+  assert.equal(await button("创建日程").count(), windows ? 1 : 2)
   await assertLayout("sync")
   await shot("sync-task")
   assert.equal(events().length, 0)
@@ -74,7 +96,7 @@ async function connections({ page: p, send, shot, messages }) {
   await button("创建日程").first().click()
   await text("与上次一致").waitFor()
   await view("schedule")
-  assert.equal(await button("创建日程").count(), 1)
+  assert.equal(await button("创建日程").count(), windows ? 0 : 1)
   assert.equal(await button("撤销日程").count(), 1)
   await button("返回").last().click()
   await view("tasks")
@@ -98,7 +120,9 @@ async function connections({ page: p, send, shot, messages }) {
   await view("schedule")
   await send("APPROVE_TEST")
   await button("撤销日程").click()
-  await button("创建日程").nth(1).waitFor()
+  await button("创建日程")
+    .nth(windows ? 0 : 1)
+    .waitFor()
   await view("schedule")
   await button("返回").last().click()
   await view("tasks")
@@ -128,6 +152,15 @@ async function connections({ page: p, send, shot, messages }) {
   await button("断开").click()
   await view("tasks")
   await text("今天还没有待办").waitFor()
+  if (windows) {
+    await p.keyboard.press("Control+4")
+    await view("capture")
+    await p.getByLabel("收录正文", { exact: true }).fill("用键盘快速收录")
+    await p.keyboard.press("Control+Enter")
+    await p.getByText("用键盘快速收录", { exact: true }).first().waitFor()
+    await p.keyboard.press("Control+1")
+    await view("tasks")
+  }
   assert.equal(events().length, 4)
   assert.deepEqual(
     events().map(([q]) => q.action),

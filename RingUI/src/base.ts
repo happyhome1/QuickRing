@@ -137,7 +137,12 @@ type UIEventName =
   | "calendars"
   | "quit"
   | "tasks"
+interface RingWebView {
+  postMessage: (value: string) => void
+  addEventListener: (event: "message", listener: (e: MessageEvent) => void) => void
+}
 interface Window {
+  chrome?: { webview?: RingWebView }
   createRing: (select: (index: number) => void) => {
     update: (index: number) => void
     chooseMode: (mode: Preferences["motion"]) => void
@@ -149,6 +154,47 @@ interface Window {
   quickRingReady: boolean
 }
 
+// WebView2 delivers replies asynchronously. Only a numbered native response
+// can resolve a request. Echoes of requests have no reply field.
+const windowsView = window.chrome?.webview
+const isWindows = !!windowsView
+if (isWindows) {
+  appWindowGeometry()
+  window.addEventListener("resize", appWindowGeometry)
+}
+function appWindowGeometry() {
+  const root = document.documentElement
+  root.classList.add("quickring-win")
+  const scale = Math.min(innerWidth / 1040, innerHeight / 550)
+  root.style.setProperty("--desktop-scale", String(scale))
+  root.style.setProperty("--dialog-left", 98 * scale + "px")
+}
+const replies = new Map<number, (reply: string) => void>()
+windowsView?.addEventListener("message", e => {
+  if (typeof e.data !== "string") return
+  const value = JSON.parse(e.data)
+  if (typeof value.event === "string" && window.quickRingReady) {
+    void window.quickRingEvent(value.event)
+  } else if (typeof value.reply === "string" && replies.has(value.id)) {
+    replies.get(value.id)!(value.reply)
+    replies.delete(value.id)
+  }
+})
+function nativeRequest(id: number, payload: string) {
+  const view = windowsView
+  if (!view) return window.webkit.messageHandlers.quickRing.postMessage(payload)
+  return new Promise<string>((resolve, reject) => {
+    replies.set(id, resolve)
+    try {
+      view.postMessage(
+        JSON.stringify({ id, payload, zone: Intl.DateTimeFormat().resolvedOptions().timeZone })
+      )
+    } catch (error) {
+      replies.delete(id)
+      reject(error)
+    }
+  })
+}
 const find = <T extends Element = HTMLElement>(selector: string, scope: ParentNode = document) =>
   scope.querySelector<T>(selector)!
 const appRoot = find("#dial-preview"),
@@ -183,7 +229,7 @@ class RingFailure extends Error {
 async function rpc<T = Args>(op: string, args: Args = {}): Promise<T> {
   const sequence = ++callCount
   const payload = JSON.stringify({ ...args, v: 1, op, space: meta?.space || "" })
-  const response = JSON.parse(await window.webkit.messageHandlers.quickRing.postMessage(payload))
+  const response = JSON.parse(await nativeRequest(sequence, payload))
   if (!response.ok) throw new RingFailure(response.code, response.message, response.info)
   if (response.meta && sequence > lastResponse) {
     lastResponse = sequence

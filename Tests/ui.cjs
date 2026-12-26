@@ -315,7 +315,8 @@ async function workflows({ page: p, messages, send, shot }) {
   console.log(
     "Offline UI passed — " +
       messages.length +
-      " Swift bridge calls, native persistence and restart, no external requests."
+      (process.env.QUICKRING_WINDOWS_TEST === "1" ? " Windows" : " Swift") +
+      " bridge calls, native persistence and restart, no external requests."
   )
 }
 withPage(workflows).catch(error => {
