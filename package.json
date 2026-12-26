@@ -1,0 +1,16 @@
+{
+  "name": "quickring-local",
+  "private": true,
+  "version": "0.2.0",
+  "scripts": {
+    "typecheck": "tsc -p RingUI --noEmit",
+    "build:ui": "tsc -p RingUI",
+    "build": "bash Scripts/build.sh",
+    "test": "bash Scripts/check.sh"
+  },
+  "devDependencies": {
+    "playwright-core": "1.62.1",
+    "prettier": "3.6.2",
+    "typescript": "5.6.3"
+  }
+}

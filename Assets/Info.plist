@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>QuickRing</string>
+  <key>CFBundleDisplayName</key><string>QuickRing 光圈</string>
+  <key>CFBundleIdentifier</key><string>local.quickring.desktop</string>
+  <key>CFBundleExecutable</key><string>QuickRing</string>
+  <key>CFBundleIconFile</key><string>QuickRing.icns</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+  <key>CFBundleShortVersionString</key><string>0.2.0</string>
+  <key>CFBundleVersion</key><string>2</string>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>列出你可写入的系统日历，核对、创建和更新你明确选择的日程。仅连接不会上传事项。</string>
+  <key>CFBundleDocumentTypes</key><array><dict>
+    <key>CFBundleTypeName</key><string>QuickRing 资料目录</string>
+    <key>LSItemContentTypes</key><array><string>public.folder</string></array>
+    <key>CFBundleTypeRole</key><string>Editor</string><key>LSHandlerRank</key><string>None</string>
+  </dict></array>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSUIElement</key><true/>
+  <key>LSMultipleInstancesProhibited</key><true/>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+</dict></plist>

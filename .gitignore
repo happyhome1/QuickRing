@@ -1,0 +1,46 @@
+# Build products and local tools
+.DS_Store
+._*
+/.build/
+/.swiftpm/
+/node_modules/
+/output/
+/dist/
+*.app/
+*.dSYM/
+*.xcuserstate
+xcuserdata/
+*.log
+*.zip
+*.dmg
+*.pkg
+*.mp4
+
+# Keep design handoffs and unpublished notes local
+/*.html
+/docs/*.html
+/docs/*.csv
+/docs/QuickRing-*.md
+/Tests/baseline.sha256
+/Tests/*版验收.md
+
+# User storage and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.mobileprovision
+*.keychain*
+*.sqlite*
+*.db
+*.db-wal
+*.db-shm
+.obsidian/
+.lark-cli/
+*.bookmark
+credentials*.json
+client_secret*.json
+token*.json
