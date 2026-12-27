@@ -73,7 +73,7 @@ if (action === "test") {
   for (const arch of ["amd64", "arm64"]) go(["vet", "./..."], target(arch))
   const checks = path.join(root, ".build", "QuickRingWindowsChecks" + (windows ? ".exe" : ""))
   go(["test", "-c", "-o", checks, "."])
-  for (const suite of ["ui", "connections", "windows", "motion"]) {
+  for (const suite of ["ui", "connections", "tags", "nas", "windows", "motion"]) {
     run(process.execPath, ["Tests/" + suite + ".cjs", ...process.argv.slice(3)], root, {
       QUICKRING_WINDOWS_TEST: "1",
     })

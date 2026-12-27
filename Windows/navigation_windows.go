@@ -147,3 +147,47 @@ func testBrowserHandle(web *edge.ICoreWebView2) (windows.Handle, error) {
 	}
 	return windows.OpenProcess(windows.SYNCHRONIZE, false, pid)
 }
+
+// ICoreWebView2_3, WebView2.h. QueryInterface is optional on old runtimes.
+// The callback has process lifetime and holds no application state. A failed
+// suspension leaves an ordinary hidden controller, with no retry loop.
+type suspendMethods struct {
+	_                               [68]edge.ComProc
+	trySuspend, resume, isSuspended edge.ComProc
+}
+
+var suspendCompletion = methodsFor(func(_ *viewHandler, _ uintptr, _ uintptr) uintptr { return 0 })
+var suspendHandler = viewHandler{
+	methods: &suspendCompletion,
+	iid:     windows.GUID{Data1: 0x00f206a7, Data2: 0x9d17, Data3: 0x4605, Data4: [8]byte{0x91, 0xf6, 0x4e, 0x8e, 0x4d, 0xe1, 0x92, 0xe3}},
+}
+
+func (h *host) suspendBrowser() bool {
+	if h.web == nil || h.visible || h.stopping {
+		return false
+	}
+	view := h.web.GetICoreWebView2_3()
+	if view == nil {
+		return false
+	}
+	defer view.Release()
+	methods := *(**suspendMethods)(unsafe.Pointer(view))
+	handlerAddRef(&suspendHandler)
+	defer handlerRelease(&suspendHandler)
+	hr, _, _ := methods.trySuspend.Call(uintptr(unsafe.Pointer(view)), uintptr(unsafe.Pointer(&suspendHandler)))
+	h.suspendRequested = hr == 0
+	return h.suspendRequested
+}
+func (h *host) resumeBrowser() {
+	if h.web == nil || !h.suspendRequested {
+		return
+	}
+	h.suspendRequested = false
+	view := h.web.GetICoreWebView2_3()
+	if view == nil {
+		return
+	}
+	defer view.Release()
+	methods := *(**suspendMethods)(unsafe.Pointer(view))
+	methods.resume.Call(uintptr(unsafe.Pointer(view)))
+}

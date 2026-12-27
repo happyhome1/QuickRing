@@ -207,8 +207,20 @@ func (h *host) serve(e *engine) {
 						h.send("show")
 					}
 				})
-			} else if e.reminder(false) {
-				h.onUI(func() { h.tray(1, true) })
+			} else {
+				remind := e.reminder(false)
+				pending, urgent := e.counts(e.today())
+				h.onUI(func() {
+					if h.pending != pending || h.urgent != urgent || remind {
+						h.pending, h.urgent = pending, urgent
+						if h.trayVisible {
+							h.tray(1, remind)
+						}
+						if !h.visible && h.orb.placed {
+							h.drawOrb()
+						}
+					}
+				})
 			}
 			continue
 		}
@@ -217,22 +229,28 @@ func (h *host) serve(e *engine) {
 		}
 		q, err := request(msg.Payload)
 		op := str(q, "op")
-		if h.testing && (has("pick vault.pick vault.unlink open folder copy calendar.connect calendar.perform calendar.export vault.note prefs.set", op)) {
+		if h.testing && (has("pick vault.pick vault.unlink vault.probe open folder copy calendar.connect calendar.perform calendar.export vault.note prefs.set", op)) {
 			err = denied
 		}
+		var meta obj
 		var reply string
 		if err == nil {
 			data, callErr := e.execute(q)
 			err = callErr
 			if err == nil {
-				reply = jsonText(obj{"ok": true, "data": data, "meta": e.meta()})
+				meta = e.meta()
+				reply = jsonText(obj{"ok": true, "data": data, "meta": meta})
 			}
 		}
 		if err != nil {
 			reply = failure(err)
 			op = ""
 		}
-		badge := child(e.meta(), "badge")
+		if meta == nil {
+			meta = e.meta()
+		}
+		badge := child(meta, "badge")
+		size, night := str(e.config.Prefs, "orbSize"), str(e.config.Prefs, "skin") == "night"
 		pending, urgent, orb := number(badge, "pending", 0), number(badge, "urgent", 0), yes(e.config.Prefs, "showOrb")
 		h.onUI(func() {
 			h.reply(msg.ID, reply)
@@ -241,11 +259,17 @@ func (h *host) serve(e *engine) {
 				if h.trayVisible {
 					h.tray(1, false)
 				}
-				if h.ball != 0 {
-					invalidate.Call(h.ball, 0, 0)
+			}
+			resize := h.orb.size != size
+			h.orb.size, h.orb.night = size, night
+			h.showOrb = orb
+			if !h.visible && h.ball != 0 && h.orb.placed {
+				if resize {
+					h.positionOrb()
+				} else {
+					h.drawOrb()
 				}
 			}
-			h.showOrb = orb
 			switch op {
 			case "ready":
 				h.didLoad()

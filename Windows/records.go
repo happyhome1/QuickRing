@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 func (w *workspace) linked(id string) []*entry {
@@ -61,6 +62,7 @@ func (e *engine) save(q obj) (obj, error) {
 		return obj{"item": r.brief(), "replayed": true}, nil
 	}
 	var r entry
+	var documentShare string
 	var err error
 	if fresh {
 		if w.items[id] != nil || w.duplicates[id] {
@@ -107,6 +109,7 @@ func (e *engine) save(q obj) (obj, error) {
 			if active := w.activeTask(ref); active != nil {
 				return obj{"item": active.brief(), "linked": true}, nil
 			}
+			r.Tags = slices.Clone(cap.Tags)
 			r.SourceID = ref
 			r.Source = "[[QuickRing/快速收录/" + strings.TrimSuffix(cap.File, filepath.Ext(cap.File)) + "]]"
 		}
@@ -120,6 +123,9 @@ func (e *engine) save(q obj) (obj, error) {
 			r.Time, err = e.resolve(readPlan(q), 0)
 		}
 		r.Urgent = yes(q, "urgent")
+		if _, provided := q["tags"]; provided && err == nil {
+			r.Tags, err = clean(list(q, "tags"), true)
+		}
 	case "capture.create", "capture.edit":
 		r.Body = str(q, "body")
 		r.Source = strings.TrimSpace(str(q, "source"))
@@ -145,8 +151,16 @@ func (e *engine) save(q obj) (obj, error) {
 			return nil, fail("INVALID", "请检查收藏标题、备注和地址。")
 		}
 		if str(q, "format") == "文档" {
-			if w.name == "example" || address != e.selectedFile && address != e.state.Documents[r.ID] || !safeDocument(address) {
+			if w.name == "example" || address != e.selectedFile && address != e.state.Documents[r.ID] {
 				return nil, fail("FILE", "请通过系统窗口选择文档。")
+			}
+			pinned := e.state.Shares[r.ID]
+			if address == e.selectedFile {
+				pinned = e.selectedShare
+			}
+			documentShare, err = documentLocation(address, pinned, false)
+			if err != nil {
+				return nil, err
 			}
 			r.Format = "文档"
 			r.Source = address
@@ -179,13 +193,22 @@ func (e *engine) save(q obj) (obj, error) {
 	if kind == "favorite" && (fresh || action == "edit") {
 		s := e.state
 		s.Documents = maps.Clone(s.Documents)
+		s.Shares = maps.Clone(s.Shares)
+		if documentShare != "" {
+			if s.Shares == nil {
+				s.Shares = map[string]string{}
+			}
+			s.Shares[r.ID] = documentShare
+		} else {
+			delete(s.Shares, r.ID)
+		}
 		if r.Format == "文档" {
 			s.Documents[r.ID] = r.Source
-			e.selectedFile = ""
+			e.selectedFile, e.selectedShare = "", ""
 		} else {
 			delete(s.Documents, r.ID)
 		}
-		if !maps.Equal(s.Documents, e.state.Documents) {
+		if !maps.Equal(s.Documents, e.state.Documents) || !maps.Equal(s.Shares, e.state.Shares) {
 			if err := e.setState(s); err != nil {
 				return nil, err
 			}
@@ -341,54 +364,126 @@ func (e *engine) tasks(q obj) (obj, error) {
 	}
 	return obj{"items": result, "day": d, "today": today}, nil
 }
-func score(r *entry, tokens, filterTags []string) (int, bool) {
-	fields := []string{r.Title, strings.Join(r.Aliases, "\n"), strings.Join(r.Tags, "\n"), r.Body, r.Source}
-	for i, s := range fields {
-		fields[i] = strings.ToLower(s)
+func hasTag(r *entry, tag string) bool {
+	for _, candidate := range r.Tags {
+		if strings.EqualFold(candidate, tag) {
+			return true
+		}
 	}
-	tags := map[string]bool{}
-	for _, tag := range r.Tags {
-		tags[strings.ToLower(tag)] = true
+	return false
+}
+
+type searchWord struct {
+	text           string
+	literal, ascii bool
+}
+
+// Most Chinese queries need no case folding. For plain Latin terms avoid
+// allocating a lowercase copy of every note in the workspace on every key.
+func (term searchWord) matches(field string) bool {
+	if term.literal {
+		return strings.Contains(field, term.text)
 	}
+	if !term.ascii {
+		return strings.Contains(strings.ToLower(field), term.text)
+	}
+	n := len(term.text)
+	if n > len(field) {
+		return false
+	}
+	first := term.text[0]
+	other := first
+	if first >= 'a' && first <= 'z' {
+		other -= 32
+	}
+	for i := 0; i <= len(field)-n; i++ {
+		if field[i] != first && field[i] != other {
+			continue
+		}
+		if strings.EqualFold(field[i:i+n], term.text) {
+			return true
+		}
+	}
+	return false
+}
+func (term searchWord) any(fields []string) bool {
+	for _, s := range fields {
+		if term.matches(s) {
+			return true
+		}
+	}
+	return false
+}
+func score(r *entry, words []searchWord, filterTags []string) (int, bool) {
 	for _, tag := range filterTags {
-		if !tags[strings.ToLower(tag)] {
+		if !hasTag(r, tag) {
 			return 0, false
 		}
 	}
 	total := 0
-	for _, term := range tokens {
-		if strings.HasPrefix(term, "#") {
-			tag := strings.TrimPrefix(strings.TrimPrefix(term, "#"), "quickring/")
-			if !tags[tag] {
-				return 0, false
-			}
-			continue
-		}
-		if fields[0] == term {
+	for _, word := range words {
+		switch {
+		case strings.EqualFold(r.Title, word.text):
 			total += 12
-			continue
-		}
-		match := false
-		for i, s := range fields {
-			if strings.Contains(s, term) {
-				total += 8 - i
-				match = true
-				break
-			}
-		}
-		if !match {
+		case word.matches(r.Title):
+			total += 8
+		case r.Kind == "skill":
+			return 0, false
+		case word.any(r.Aliases):
+			total += 7
+		case word.any(r.Tags):
+			total += 6
+		case word.matches(r.Body):
+			total += 5
+		case word.matches(r.Source):
+			total += 4
+		default:
 			return 0, false
 		}
 	}
 	return total, true
 }
+
+type facet struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+type facets map[string]facet
+
+func (f facets) add(r *entry) {
+	if r.Kind == "skill" {
+		return
+	}
+	for _, name := range r.Tags {
+		key := strings.ToLower(name)
+		t := f[key]
+		if t.Count == 0 || name < t.Name {
+			t.Name = name
+		}
+		t.Count++
+		f[key] = t
+	}
+}
+func (f facets) ranked(limit int) []facet {
+	out := make([]facet, 0, len(f))
+	for _, t := range f {
+		out = append(out, t)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out[:min(limit, len(out))]
+}
 func (e *engine) collection(q obj) (obj, error) {
 	scope := str(q, "scope")
 	w := e.space
-	if !has("skills tasks captures favorites history trash", scope) {
+	if !has("skills search tags captures favorites history trash", scope) {
 		return nil, denied
 	}
-	if scope == "skills" {
+	if scope == "skills" && w.root.Network == "" {
 		if err := w.rescan(e.clock, true); err != nil {
 			return nil, err
 		}
@@ -408,15 +503,63 @@ func (e *engine) collection(q obj) (obj, error) {
 	if len(tokens)+len(chosen) > 32 || len([]rune(terms)) > 400 {
 		return nil, fail("SEARCH", "请减少关键词或标签。")
 	}
-	scores := map[string]int{}
-	rows := []*entry{}
+	words := make([]searchWord, 0, len(tokens))
+	for _, term := range tokens {
+		if strings.HasPrefix(term, "#") || strings.HasPrefix(term, "＃") {
+			chosen = append(chosen, strings.TrimPrefix(strings.TrimLeft(term, "#＃"), "quickring/"))
+		} else {
+			words = append(words, searchWord{term, strings.ToUpper(term) == term, utf8.RuneCountInString(term) == len(term)})
+		}
+	}
+	usage := facets{}
+	if scope == "tags" {
+		for _, r := range items {
+			usage.add(r)
+		}
+		query := strings.TrimPrefix(strings.TrimLeft(terms, "#＃"), "quickring/")
+		if query != "" {
+			for key := range usage {
+				if !strings.Contains(key, query) {
+					delete(usage, key)
+				}
+			}
+		}
+		start := min(len(usage), max(0, number(q, "offset", 0)))
+		end := start + min(100, max(1, number(q, "limit", 64)))
+		return obj{"facets": usage.ranked(end)[start:], "total": len(usage)}, nil
+	}
+	if scope == "search" && filter != "" && !has("task capture favorite skill untagged", filter) {
+		return nil, denied
+	}
+	type match struct {
+		r      *entry
+		weight int
+	}
+	rows := make([]match, 0, min(len(items), 128))
 	tagSet := map[string]bool{}
 	recent := map[string]int{}
-	for i, id := range e.state.History {
-		recent[id] = len(e.state.History) - i
+	if scope == "history" {
+		for i, id := range e.state.History {
+			recent[id] = len(e.state.History) - i
+		}
 	}
 	for _, r := range items {
+		weight := 0
 		switch scope {
+		case "search":
+			if filter == "untagged" {
+				if r.Kind == "skill" || len(r.Tags) > 0 {
+					continue
+				}
+			} else if filter != "" && r.Kind != filter {
+				continue
+			}
+			s, ok := score(r, words, chosen)
+			if !ok {
+				continue
+			}
+			usage.add(r)
+			weight = s
 		case "skills":
 			if r.Kind != "skill" || !strings.Contains(strings.ToLower(r.Title), terms) {
 				continue
@@ -425,7 +568,7 @@ func (e *engine) collection(q obj) (obj, error) {
 			if r.Kind != "capture" {
 				continue
 			}
-			if _, ok := score(r, tokens, chosen); !ok {
+			if _, ok := score(r, words, chosen); !ok {
 				continue
 			}
 		case "favorites", "history":
@@ -438,7 +581,7 @@ func (e *engine) collection(q obj) (obj, error) {
 			if filter == "pinned" && !r.Pinned || filter == "web" && r.Format != "网页" || filter == "file" && r.Format != "文档" {
 				continue
 			}
-			s, ok := score(r, tokens, chosen)
+			s, ok := score(r, words, chosen)
 			if !ok {
 				continue
 			}
@@ -448,15 +591,15 @@ func (e *engine) collection(q obj) (obj, error) {
 				}
 				s = recent[r.ID]
 			}
-			scores[r.ID] = s
+			weight = s
 		case "trash":
 		default:
 			return nil, denied
 		}
-		rows = append(rows, r)
+		rows = append(rows, match{r, weight})
 	}
 	sort.Slice(rows, func(i, j int) bool {
-		a, b := rows[i], rows[j]
+		a, b := rows[i].r, rows[j].r
 		if scope == "skills" {
 			if a.Order != b.Order {
 				return a.Order < b.Order
@@ -465,8 +608,8 @@ func (e *engine) collection(q obj) (obj, error) {
 				return strings.ToLower(a.Title) < strings.ToLower(b.Title)
 			}
 		}
-		if scores[a.ID] != scores[b.ID] {
-			return scores[a.ID] > scores[b.ID]
+		if rows[i].weight != rows[j].weight {
+			return rows[i].weight > rows[j].weight
 		}
 		if scope == "favorites" && a.Pinned != b.Pinned {
 			return a.Pinned
@@ -479,9 +622,10 @@ func (e *engine) collection(q obj) (obj, error) {
 	offset := min(max(0, number(q, "offset", 0)), len(rows))
 	limit := min(100, max(1, number(q, "limit", 30)))
 	result := []obj{}
-	for _, r := range rows[offset:min(offset+limit, len(rows))] {
+	for _, match := range rows[offset:min(offset+limit, len(rows))] {
+		r := match.r
 		item := r.brief()
-		if r.Kind == "capture" && scope != "trash" {
+		if r.Kind == "capture" && scope != "trash" && scope != "search" {
 			if active := w.activeTask(r.ID); active != nil {
 				item["linkedID"] = active.ID
 			}
@@ -493,7 +637,11 @@ func (e *engine) collection(q obj) (obj, error) {
 		tags = append(tags, t)
 	}
 	slices.Sort(tags)
-	return obj{"items": result, "total": len(rows), "tags": tags, "skipped": w.skipped}, nil
+	reply := obj{"items": result, "total": len(rows), "tags": tags, "skipped": w.skipped}
+	if scope == "search" {
+		reply["facets"] = usage.ranked(24)
+	}
+	return reply, nil
 }
 func (e *engine) seed() error {
 	if e.space.name != "example" {

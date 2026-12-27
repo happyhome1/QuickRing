@@ -11,13 +11,16 @@
     await chooseSpace("example")
     check(document.querySelectorAll(".task-row").length === 5, "example")
     const input = select(".quick input")
-    input.value = "23:30-01:00 本地自检"
+    input.value = "23:30-01:00 本地自检 #归档 ＃样例/标签"
     input.dispatchEvent(new Event("input", { bubbles: true }))
     await submitKey()
     check(document.body.textContent.includes("本地自检") && meta.badge.pending === 5, "save")
     const { items } = await rpc("tasks", { day: meta.today })
     const item = items.find(i => i.title === "本地自检")
     check(item && item.plan.mode === "timed" && item.plan.day !== item.plan.endDay, "overnight")
+    check(item.tags.join(",") === "归档,样例/标签", "tagged")
+    const tagged = await rpc("list", { scope: "search", query: "＃归档 #样例/标签", filter: "task" })
+    check(tagged.total === 1 && tagged.items[0].id === item.id, "tag-search")
     let rejected = false
     try {
       await rpc("save", {

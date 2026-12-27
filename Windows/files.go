@@ -5,9 +5,11 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 //go:embed assets/skills/*.md
@@ -17,6 +19,7 @@ const maxNote = 2 << 20
 
 type grant struct {
 	Root     string
+	Network  string `json:"Network,omitempty"`
 	Identity string
 	Children map[string]string
 }
@@ -28,7 +31,10 @@ func directory(path string, create bool) (string, error) {
 		}
 	}
 	info, err := os.Lstat(path)
-	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || isSpecial(info) {
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || isSpecial(info) {
 		return "", lost
 	}
 	f, err := os.Open(path)
@@ -36,6 +42,9 @@ func directory(path string, create bool) (string, error) {
 		return "", err
 	}
 	defer f.Close()
+	if err := checkProtocol(f); err != nil {
+		return "", err
+	}
 	key, _, err := fileIdentity(f)
 	return key, err
 }
@@ -43,38 +52,65 @@ func inspectRoot(root string, create bool) (grant, error) {
 	if !localPath(root) || filepath.Base(root) != "QuickRing" {
 		return grant{}, fail("VAULT", "请选择本地仓库中的 QuickRing 子目录。")
 	}
-	id, err := directory(root, create)
-	if err != nil {
-		return grant{}, err
-	}
-	g := grant{root, id, map[string]string{}}
-	for k, name := range folders {
-		p := filepath.Join(root, name)
-		if _, err := os.Lstat(p); !create && errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		key, err := directory(p, create)
-		if err != nil {
+	if create {
+		if _, err := directory(root, true); err != nil {
 			return grant{}, err
 		}
+	}
+	return grant{Root: root}.inspect(create)
+}
+func (g grant) inspect(create bool) (grant, error) {
+	root := g.path()
+	id, err := directory(root, false)
+	if err != nil {
+		return g, err
+	}
+	g.Identity, g.Children = id, map[string]string{}
+	seen := map[string]bool{id: true}
+	for k, name := range folders {
+		p := filepath.Join(root, name)
+		key, err := directory(p, false)
+		if errors.Is(err, fs.ErrNotExist) {
+			if !create {
+				continue
+			}
+			if err = os.Mkdir(p, 0700); err != nil {
+				return g, err
+			}
+			key, err = directory(p, false)
+		}
+		if err != nil {
+			return g, err
+		}
+		if g.Network != "" && (seen[key] || key == "") {
+			return g, shareUnsupported
+		}
+		seen[key] = true
 		g.Children[k] = key
 	}
 	return g, nil
 }
+func (g grant) same(actual grant) bool {
+	return g.Identity == actual.Identity && maps.Equal(g.Children, actual.Children)
+}
 func (g grant) check() error {
-	actual, err := inspectRoot(g.Root, false)
-	if err != nil || actual.Identity != g.Identity || len(g.Children) != len(folders) {
+	if filepath.Base(g.Root) != "QuickRing" || len(g.Children) != len(folders) {
 		return lost
 	}
-	for k := range folders {
-		if actual.Children[k] != g.Children[k] || g.Children[k] == "" {
-			return lost
-		}
+	if err := g.match(); err != nil {
+		return err
+	}
+	actual, err := g.inspect(false)
+	if err != nil && g.Network != "" {
+		return g.problem(err)
+	}
+	if err != nil || !g.same(actual) {
+		return g.problem(lost)
 	}
 	return nil
 }
 func safeName(name string) bool {
-	return filepath.IsLocal(name) && filepath.Base(name) == name && !strings.HasPrefix(name, ".") && !strings.ContainsAny(name, "/\\:\x00") && strings.EqualFold(filepath.Ext(name), ".md")
+	return !reservedStem(name) && filepath.IsLocal(name) && filepath.Base(name) == name && !strings.HasPrefix(name, ".") && !strings.ContainsAny(name, "/\\:\x00") && strings.EqualFold(filepath.Ext(name), ".md")
 }
 func readFile(path string, limit int64) ([]byte, error) {
 	info, err := os.Lstat(path)
@@ -159,12 +195,17 @@ func markdownName(r entry) string {
 }
 
 type workspace struct {
+	badgeDay                         string
+	pending, urgent                  int
 	name, key, base, trash, versions string
 	root                             grant
 	items                            map[string]*entry
 	skipped                          int
 	duplicates                       map[string]bool
 	last                             string
+	cache                            map[string]cachedNote
+	refreshed                        time.Time
+	pendingLoad, disconnected        bool
 }
 
 func (w *workspace) check() error {
@@ -180,7 +221,7 @@ func (w *workspace) path(r *entry, removed bool) (string, error) {
 	if !safeName(r.File) || r.Builtin || folders[r.Kind] == "" {
 		return "", denied
 	}
-	root := w.root.Root
+	root := w.root.path()
 	if removed {
 		root = w.trash
 		if _, err := directory(root, false); err != nil {
@@ -204,68 +245,160 @@ func (w *workspace) verified(r *entry) (string, error) {
 	}
 	return path, nil
 }
+
+// This in-memory cache points at the already parsed notes. It is never
+// persisted. Metadata may speed up listing, never authorize a write.
+type cachedNote struct {
+	size     int64
+	modified time.Time
+	note     *entry
+}
+type snapshot struct {
+	items      map[string]*entry
+	duplicates map[string]bool
+	skipped    int
+	cache      map[string]cachedNote
+}
+
 func scan(root string, c clock, trash, skillsOnly bool) (map[string]*entry, map[string]bool, int, error) {
-	items := map[string]*entry{}
-	dup := map[string]bool{}
-	skipped := 0
+	s, err := collect(root, c, trash, skillsOnly, nil, nil)
+	return s.items, s.duplicates, s.skipped, err
+}
+func collect(root string, c clock, trash, skillsOnly bool, previous map[string]cachedNote, pulse progress) (snapshot, error) {
+	s := snapshot{items: map[string]*entry{}, duplicates: map[string]bool{}}
+	if pulse != nil {
+		s.cache = map[string]cachedNote{}
+	}
 	if _, err := directory(root, false); err != nil {
-		return nil, nil, 0, err
+		return snapshot{}, err
 	}
 	for kind, folder := range folders {
 		if trash && kind == "skill" || skillsOnly && kind != "skill" {
 			continue
 		}
 		dir := filepath.Join(root, folder)
-		if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
 		if _, err := directory(dir, false); err != nil {
-			return nil, nil, 0, err
+			if pulse == nil && errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			return snapshot{}, err
 		}
 		files, err := os.ReadDir(dir)
 		if err != nil {
-			return nil, nil, 0, err
+			return snapshot{}, err
 		}
 		for _, file := range files {
 			name := file.Name()
 			if !safeName(name) {
 				continue
 			}
-			b, err := readFile(filepath.Join(dir, name), maxNote)
-			if err != nil {
-				skipped++
-				continue
-			}
-			r, err := decodeEntry(b, kind, name, c)
-			if err != nil {
-				skipped++
-				continue
-			}
-			if items[r.ID] != nil || dup[r.ID] {
-				if items[r.ID] != nil {
-					delete(items, r.ID)
-					skipped++
+			var r *entry
+			var stamp cachedNote
+			var key string
+			if pulse != nil {
+				if err := pulse(); err != nil {
+					return snapshot{}, err
 				}
-				dup[r.ID] = true
-				skipped++
+				info, err := file.Info()
+				if err != nil {
+					return snapshot{}, err
+				}
+				if !info.Mode().IsRegular() || isSpecial(info) || info.Size() > maxNote {
+					s.skipped++
+					continue
+				}
+				key = kind + "/" + name
+				stamp = cachedNote{size: info.Size(), modified: info.ModTime()}
+				if old, ok := previous[key]; ok && old.size == stamp.size && !stamp.modified.IsZero() && old.modified.Equal(stamp.modified) {
+					r = old.note
+				}
+			}
+			if r == nil {
+				b, err := readFile(filepath.Join(dir, name), maxNote)
+				if err != nil {
+					// An interrupted share listing must not erase known records.
+					if pulse != nil && !errors.Is(err, invalid) {
+						return snapshot{}, err
+					}
+					s.skipped++
+					continue
+				}
+				r, err = decodeEntry(b, kind, name, c)
+				if err != nil {
+					s.skipped++
+					continue
+				}
+			}
+			if pulse != nil {
+				stamp.note = r
+				s.cache[key] = stamp
+			}
+			if s.items[r.ID] != nil || s.duplicates[r.ID] {
+				if s.items[r.ID] != nil {
+					delete(s.items, r.ID)
+					s.skipped++
+				}
+				s.duplicates[r.ID] = true
+				s.skipped++
 				continue
 			}
-			items[r.ID] = r
+			s.items[r.ID] = r
 		}
 	}
-	return items, dup, skipped, nil
+	return s, nil
 }
+
 func (w *workspace) rescan(c clock, skillsOnly bool) error {
-	if err := w.check(); err != nil {
-		return err
+	return w.refresh(c, skillsOnly, false)
+}
+func (w *workspace) refresh(c clock, skillsOnly, incremental bool) error {
+	var s snapshot
+	var err error
+	if w.root.Network != "" {
+		// The detached reader captures only the immutable grant and the old
+		// cache. Never replace a good snapshot with a partial result.
+		g := w.root
+		var old map[string]cachedNote
+		if incremental {
+			old = w.cache
+		}
+		s, err = readWithLimit(networkWait, func(pulse progress) (snapshot, error) {
+			if err := g.check(); err != nil {
+				return snapshot{}, err
+			}
+			if err := pulse(); err != nil {
+				return snapshot{}, err
+			}
+			s, err := collect(g.path(), c, false, false, old, pulse)
+			if err != nil {
+				return snapshot{}, g.problem(err)
+			}
+			if err := pulse(); err != nil {
+				return snapshot{}, err
+			}
+			return s, g.check()
+		})
+		if err != nil {
+			w.disconnected = true
+			return err
+		}
+		w.refreshed = time.Now()
+		w.disconnected, w.pendingLoad = false, false
+		w.cache = s.cache
+		skillsOnly = false
+	} else {
+		if err := w.check(); err != nil {
+			return err
+		}
+		s, err = collect(w.root.path(), c, false, skillsOnly, nil, nil)
+		if err != nil {
+			return err
+		}
+		if err := w.check(); err != nil {
+			return err
+		}
 	}
-	items, dup, skipped, err := scan(w.root.Root, c, false, skillsOnly)
-	if err != nil {
-		return err
-	}
-	if err = w.check(); err != nil {
-		return err
-	}
+	items, dup, skipped := s.items, s.duplicates, s.skipped
 	built, err := resources.ReadDir("assets/skills")
 	if err != nil || len(built) != 12 {
 		return invalid
@@ -294,6 +427,7 @@ func (w *workspace) rescan(c clock, skillsOnly bool) error {
 		w.skipped = skipped
 		w.duplicates = dup
 	}
+	w.badgeDay = ""
 	w.items = items
 	for _, r := range items {
 		if r.Created > w.last {
@@ -368,6 +502,16 @@ func (w *workspace) save(r entry, c clock) (*entry, error) {
 	if err != nil {
 		return nil, err
 	}
+	if w.root.Network != "" {
+		if err := w.root.match(); err != nil {
+			return nil, shareWrite
+		}
+		if raw, err := readFile(dest, maxNote); err != nil || digest(raw) != saved.Version {
+			return nil, shareWrite
+		}
+	}
+	w.badgeDay = ""
+	delete(w.cache, r.Kind+"/"+r.File)
 	w.items[r.ID] = saved
 	return saved, nil
 }
@@ -386,7 +530,11 @@ func (w *workspace) move(r *entry, restore bool) error {
 	if b, err := readFile(src, maxNote); err != nil || digest(b) != r.Version {
 		return conflict
 	}
-	if err = moveNew(src, dest); differentVolume(err) {
+	if w.root.Network != "" {
+		if err := copyToVolume(src, dest, r.Version, w.check); err != nil {
+			return err
+		}
+	} else if err = moveNew(src, dest); differentVolume(err) {
 		if e := copyToVolume(src, dest, r.Version, w.check); e != nil {
 			return e
 		}
@@ -394,9 +542,13 @@ func (w *workspace) move(r *entry, restore bool) error {
 		return fail("MOVE", "无法安全移动文件。请检查是否有重名文件、文件占用或目录权限问题。")
 	}
 	if b, err := readFile(dest, maxNote); err != nil || digest(b) != r.Version {
-		_ = moveNew(dest, src)
+		if w.root.Network == "" {
+			_ = moveNew(dest, src)
+		}
 		return conflict
 	}
+	w.badgeDay = ""
+	delete(w.cache, r.Kind+"/"+r.File)
 	if restore {
 		w.items[r.ID] = r
 	} else {

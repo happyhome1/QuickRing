@@ -124,6 +124,9 @@ async function roundtrip(a, b) {
   assert.equal(other.minutes, 90)
   assert.equal((await b.call("detail", { id: repeated.id })).plan.startOffset, "-05:00")
   assert.equal(other.sourceID, source.id)
+  assert.deepEqual(other.tags, ["镜头", "灵感"])
+  assert.equal((await b.call("list", { scope: "search", query: "#镜头 ＃灵感" })).total, 2)
+  assert.equal((await b.call("list", { scope: "search", query: "夜景", tags: ["灵感"] })).total, 1)
   const cap = await b.call("detail", { id: source.id })
   assert.equal(cap.body.replaceAll("\r\n", "\n"), "一段灵感\n第二行 🌙")
   assert.deepEqual(cap.tags, ["镜头", "灵感"])
@@ -139,7 +142,12 @@ async function roundtrip(a, b) {
     { body: "校对后的原文\n第二行 🌙", tags: ["剪辑"], source: "https://example.org/" },
     cap
   )
-  await b.save("task", { value: true }, other, "done")
+  const tagged = await b.save(
+    "task",
+    { title: other.title, plan: other.plan, tags: ["镜头", "项目/样片"] },
+    other
+  )
+  await b.save("task", { value: true }, tagged, "done")
   await b.save("favorite", { value: true }, item, "pin")
   assert.equal(copyNotes(b, a), 6)
   await a.call("vault.refresh")
@@ -147,6 +155,7 @@ async function roundtrip(a, b) {
   assert.deepEqual(edited.tags, ["剪辑"])
   assert.equal(edited.body.replaceAll("\r\n", "\n"), "校对后的原文\n第二行 🌙")
   assert.equal((await a.call("detail", { id: task.id })).done, true)
+  assert.deepEqual((await a.call("detail", { id: task.id })).tags, ["镜头", "项目/样片"])
   assert.equal((await a.call("detail", { id: fav.id })).pinned, true)
   const final = fs.readFileSync(filename, "utf8")
   for (const text of ["\ufeff---\r\n", "# 笔记属性", "其他标签", "project: 纪录片", "QuickRing/剪辑"])

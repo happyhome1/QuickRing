@@ -115,6 +115,7 @@ async function drawTasks(token: number, review: boolean) {
     else if (row.firstDay! < day) caption.append(label("从 " + dayLabel(row.firstDay!, false) + " 开始"))
     if (row.period) caption.append(label(row.period))
     if (row.sourceID) caption.append(label("来自收录"))
+    if (row.tags?.length) caption.append(chips(row.tags.slice(0, 2)))
     if (row.calendarState) caption.append(label(row.calendarState, "calendar-state"))
     if (row.done && row.prior) caption.firstChild?.remove()
     main.append(label(row.title, "title"))
@@ -198,7 +199,7 @@ async function moveTomorrow(row: Row, tomorrow: string) {
 function drawQuick(day: string) {
   const draft = drafts.quick || { quick: "", day, urgent: false, requestId: newId() }
   const otherDay = draft.day !== day
-  const edit = control("快速新建待办", draft.quick, "text", "添加待办，或输入 15:30 改封面")
+  const edit = control("快速新建待办", draft.quick, "text", "添加待办，如 15:30 改封面 #视频")
   edit.maxLength = 240
   const preview = box("hint quick-hint")
   let sequence = 0
@@ -221,9 +222,11 @@ function drawQuick(day: string) {
     }
     if (!text) return
     try {
-      const check = await rpc<Preview>("task.preview", { quick: draft.quick, day: draft.day })
+      const { quick, tags } = quickParts(draft.quick)
+      const check = await rpc<Preview>("task.preview", { quick, day: draft.day })
       if (id !== sequence || !edit.isConnected) return
       preview.append(label(previewText(check), "ice"))
+      if (tags.length) preview.append(chips(tags.slice(0, 3)))
     } catch (e) {
       if (id === sequence && e instanceof RingFailure) preview.append(label(e.message, "warm"))
     }
@@ -239,12 +242,14 @@ function drawQuick(day: string) {
         edit.focus()
         return notifyUser("先写一件事")
       }
-      const { plan, title } = await previewWithChoice({ quick: draft.quick, day: draft.day })
+      const { quick, tags } = quickParts(draft.quick)
+      const { plan, title } = await previewWithChoice({ quick, day: draft.day })
       const result = await rpc<Saved>("save", {
         kind: "task",
         action: "create",
         requestId: draft.requestId,
         title,
+        tags,
         plan,
         urgent: draft.urgent,
       })
@@ -259,10 +264,12 @@ function drawQuick(day: string) {
     })
   const expand = async () => {
     if (!(await resolveDraft("task", false))) return
-    const p = draft.quick.trim() ? await previewWithChoice({ quick: draft.quick, day: draft.day }) : undefined
+    const { quick, tags } = quickParts(draft.quick)
+    const p = quick ? await previewWithChoice({ quick, day: draft.day }) : undefined
     const plan = p?.plan ?? (await rpc<Preview>("task.default", { day: draft.day })).plan
     keep("task", {
       title: p?.title || "",
+      tags: tags.join(" "),
       plan,
       urgent: draft.urgent,
       requestId: newId(),
@@ -302,6 +309,7 @@ async function openTask(id?: string, source?: Row) {
   if (!drafts.task && source) {
     keep("task", {
       title: source.title,
+      tags: source.tags.join(" "),
       plan: blankPlan(meta.today),
       urgent: false,
       requestId: newId(),
@@ -321,6 +329,7 @@ async function drawTaskEditor(token: number, isNew: boolean) {
     (row
       ? {
           title: row.title,
+          tags: row.tags.join(" "),
           plan: row.plan,
           urgent: row.urgent,
           minutes: row.minutes,
@@ -347,6 +356,12 @@ async function drawTaskEditor(token: number, isNew: boolean) {
   form.append(box("row", edit, urgency))
   const schedule = box("schedule")
   form.append(schedule)
+  const tags = control("待办标签", data.tags ?? row?.tags.join(" ") ?? "", "text", "标签可选，用空格分隔")
+  tags.oninput = () => {
+    data.tags = tags.value
+    saveDraft()
+  }
+  form.append(box("task-tags", box("row extras", icon("hash"), tags), tagAssist(tags)))
   if (data.sourceID) {
     const ref = btn(
       "原收录 · " + (data.sourceTitle || "暂不可用"),
@@ -515,6 +530,7 @@ async function drawTaskEditor(token: number, isNew: boolean) {
         version: data.version,
         requestId: data.requestId,
         title: data.title,
+        tags: splitTags(tags.value),
         plan: preview.plan,
         urgent: data.urgent,
         sourceID: row ? undefined : data.sourceID,

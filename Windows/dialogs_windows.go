@@ -52,7 +52,7 @@ func commonDialog(owner uintptr, kind string) (string, error) {
 	switch kind {
 	case "folder":
 		options |= pickFolders
-		title = "选择 Obsidian 仓库中的 QuickRing 文件夹"
+		title = "选择 Obsidian 仓库或其 QuickRing 文件夹（支持已映射的 NAS）"
 	case "document":
 		options |= fileMustExist
 		filter = filterSpec{wide("文档和媒体"), wide("*.pdf;*.txt;*.md;*.csv;*.doc;*.docx;*.xls;*.xlsx;*.ppt;*.pptx;*.rtf;*.odt;*.ods;*.png;*.jpg;*.jpeg;*.webp;*.gif;*.mp4;*.mov;*.mp3;*.wav")}
@@ -112,7 +112,7 @@ func commonDialog(owner uintptr, kind string) (string, error) {
 	}
 	defer windows.CoTaskMemFree(unsafe.Pointer(p))
 	path := windows.UTF16PtrToString(p)
-	if !localPath(path) {
+	if kind == "export" && !localPath(path) {
 		return "", fail("FILE", "请选择本机磁盘上的普通路径。")
 	}
 	return path, nil
@@ -143,7 +143,7 @@ func (h *host) export(data []byte) (bool, error) {
 	return err == nil, err
 }
 func (h *host) open(path string) (err error) {
-	if !localPath(path) && !strings.HasPrefix(path, "https://") && !strings.HasPrefix(path, "http://") && !strings.HasPrefix(path, "obsidian://open?path=") {
+	if !localPath(path) && !ordinaryShare(path) && !strings.HasPrefix(path, "https://") && !strings.HasPrefix(path, "http://") && !strings.HasPrefix(path, "obsidian://open?path=") {
 		return denied
 	}
 	h.modal(func() {

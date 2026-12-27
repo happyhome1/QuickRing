@@ -13,7 +13,7 @@ function drawWelcome() {
   heading("光圈", "QuickRing")
   const intro = box(
     "intro",
-    label(isWindows ? "QUICKRING   /   WINDOWS" : "QUICKRING   /   0.2", "kicker"),
+    label(isWindows ? "QUICKRING   /   WINDOWS   ·   BETA 1" : "QUICKRING   /   0.2", "kicker"),
     make("h2", "", "先把想到的事记下来。"),
     make("p", "", "安排今天的待办，随手收录灵感，或从轮盘里复制一条常用提示词。")
   )
@@ -26,7 +26,12 @@ function drawWelcome() {
       example,
       btn("接入 Obsidian", "plain", () => changeVault("pick"), "folder")
     ),
-    label("个人空间从空白清单开始。示例内容单独保存，两边都内置 12 条提示词。", "sub")
+    label(
+      isWindows
+        ? "试用版使用独立的本机空间。正式版的记录、设置和草稿会留在原处。"
+        : "个人空间从空白清单开始。示例内容单独保存，两边都内置 12 条提示词。",
+      "sub"
+    )
   )
   const foot = box(
     "footer",
@@ -77,7 +82,7 @@ function prefToggle(key: "keepOpen" | "showOrb" | "recap" | "morning", title: st
   return b
 }
 function prefSelect(
-  key: "home" | "hotkey" | "motion" | "skin",
+  key: "home" | "hotkey" | "motion" | "skin" | "orbSize",
   title: string,
   options: Record<string, string>
 ) {
@@ -143,12 +148,39 @@ function drawSettings() {
     btn(meta.vault.connected ? "更换目录" : "选择目录", "mini", () => changeVault("pick"), "folder")
   )
   const labelVault = meta.vault.connected
-    ? meta.vault.label + "/QuickRing"
+    ? (meta.vault.network ? "NAS · " : "") + meta.vault.label + "/QuickRing"
     : meta.vault.needsAccess
       ? "上次的目录无法访问，请重新授权"
-      : "选择仓库下的 QuickRing 文件夹"
+      : isWindows
+        ? "选择仓库或 QuickRing 子目录，支持 NAS 映射盘"
+        : "选择仓库下的 QuickRing 文件夹"
+  area.append(prefRow("Obsidian", vaultButtons, labelVault))
+  if (meta.space === "vault" && meta.vault.network) {
+    area.append(
+      prefRow(
+        meta.vault.paused ? "NAS 已暂停" : "NAS 已连接",
+        box(
+          "row",
+          ...(meta.vault.paused
+            ? []
+            : [
+                btn("检测读写", "plain", () =>
+                  exclusive(async () => {
+                    await flushDrafts()
+                    const result = await rpc<{ cancelled?: boolean }>("vault.probe")
+                    if (!result.cancelled) notifyUser("NAS 检测通过 · 已新建、更新、读回并清理测试文件")
+                  })
+                ),
+              ]),
+          btn(meta.vault.paused ? "重新连接" : "刷新 NAS", "mini", reconnectNAS)
+        ),
+        meta.vault.paused
+          ? "先在资源管理器确认原映射。草稿在本机，不自动补写。"
+          : "按需读取，检索时不访问共享盘。"
+      )
+    )
+  }
   area.append(
-    prefRow("Obsidian", vaultButtons, labelVault),
     prefRow(
       "日历同步",
       btn("管理日历", "mini", () => go({ view: "calendars" }, true), "calendar"),
@@ -185,7 +217,7 @@ function drawSettings() {
         box(
           "row",
           btn("查看目录", "plain", () => rpc("folder"), "folder"),
-          btn("重新载入", "plain", rescan)
+          ...(meta.space === "vault" && meta.vault.network ? [] : [btn("重新载入", "plain", rescan)])
         )
       ),
       prefRow(
@@ -223,7 +255,24 @@ function drawSettings() {
       })
     ),
     prefRow("全局快捷键", prefSelect("hotkey", "全局快捷键", shortcutNames)),
-    prefRow("显示悬浮球", prefToggle("showOrb", "显示悬浮球"), "收起后显示未完成数和紧急数"),
+    prefRow(
+      "显示悬浮球",
+      prefToggle("showOrb", "显示悬浮球"),
+      isWindows ? "数字是未完成数，红点表示有紧急待办" : "收起后显示未完成数和紧急数"
+    ),
+    ...(isWindows
+      ? [
+          prefRow(
+            "悬浮球大小",
+            prefSelect("orbSize", "悬浮球大小", {
+              small: "小巧 · 36",
+              standard: "标准 · 44",
+              large: "宽松 · 52",
+            }),
+            "随显示器缩放，右键查看紧急数"
+          ),
+        ]
+      : []),
     prefRow("复制技能后保持展开", prefToggle("keepOpen", "复制技能后保持展开")),
     prefRow("外观", prefSelect("skin", "外观", { mist: "雾白", night: "夜蓝" })),
     prefRow(
@@ -271,7 +320,7 @@ function drawSettings() {
     area,
     box(
       "footer",
-      label(isWindows ? "QuickRing · Windows" : "QuickRing · 0.2"),
+      label(isWindows ? "QuickRing · Windows 0.4 试用版" : "QuickRing · 0.2"),
       box("spacer"),
       btn("退出应用", "plain", quitApp)
     )

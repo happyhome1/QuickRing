@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"maps"
 	"net/url"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -35,22 +34,24 @@ type spaceState struct {
 	Seeded         bool
 	Morning, Recap string
 	Documents      map[string]string
+	Shares         map[string]string `json:"Shares,omitempty"`
 }
 type engine struct {
 	base string
 	clock
-	host         desktop
-	config       settings
-	state        spaceState
-	space        *workspace
-	selectedFile string
-	needsAccess  bool
-	calendar     *lark
-	choices      []destination
+	host          desktop
+	config        settings
+	state         spaceState
+	space         *workspace
+	selectedFile  string
+	selectedShare string
+	needsAccess   bool
+	calendar      *lark
+	choices       []destination
 }
 
 func defaults() obj {
-	return obj{"skin": "mist", "motion": "orbit", "home": "tasks", "showOrb": true, "keepOpen": false, "hotkey": "ctrlOptionQ", "recap": false, "recapTime": "18:00", "morning": false}
+	return obj{"skin": "mist", "motion": "orbit", "home": "tasks", "showOrb": true, "orbSize": "standard", "keepOpen": false, "hotkey": "ctrlOptionQ", "recap": false, "recapTime": "18:00", "morning": false}
 }
 func readState(path string, dest any) error {
 	b, err := readFile(path, 12<<20)
@@ -78,7 +79,7 @@ func startEngine(base string, c clock, host desktop, calendar *lark) (*engine, e
 			return nil, invalid
 		}
 	}
-	if g := e.config.Vault; g != nil && g.check() != nil {
+	if g := e.config.Vault; g != nil && g.Network == "" && g.check() != nil {
 		e.needsAccess = true
 	}
 	if e.config.Active != "" {
@@ -115,11 +116,11 @@ func (e *engine) spaceName() string {
 func (e *engine) choose(s settings, persist bool) error {
 	w := &workspace{name: s.Active, key: s.Active}
 	if s.Active == "vault" {
-		if s.Vault == nil || s.Vault.check() != nil {
+		if s.Vault == nil || s.Vault.Identity == "" || filepath.Base(s.Vault.Root) != "QuickRing" {
 			return lost
 		}
 		w.root = *s.Vault
-		w.key = "vault-" + fingerprint(w.root.Identity)
+		w.key = "vault-" + w.root.key()
 	} else if !has("personal example", s.Active) {
 		return denied
 	}
@@ -145,7 +146,12 @@ func (e *engine) choose(s settings, persist bool) error {
 		}
 		w.root = g
 	}
-	if err := w.rescan(e.clock, false); err != nil {
+	if !persist && w.root.Network != "" {
+		// Make settings and local drafts available at startup, even when the
+		// office drive is asleep. The first visible panel requests a refresh.
+		w.pendingLoad = true
+		w.items = map[string]*entry{}
+	} else if err := w.rescan(e.clock, false); err != nil {
 		return err
 	}
 	local := spaceState{Drafts: map[string]string{}, Documents: map[string]string{}}
@@ -158,7 +164,7 @@ func (e *engine) choose(s settings, persist bool) error {
 	next := *e
 	next.space = w
 	next.state = local
-	next.selectedFile = ""
+	next.selectedFile, next.selectedShare = "", ""
 	next.config = s
 	if w.name == "example" && !local.Seeded {
 		if err := next.seed(); err != nil {
@@ -177,28 +183,51 @@ func (e *engine) choose(s settings, persist bool) error {
 	*e = next
 	return nil
 }
-func (e *engine) meta() obj {
-	pending, urgent, skipped := 0, 0, 0
-	today := e.today()
-	if w := e.space; w != nil {
-		skipped = w.skipped
+func (e *engine) counts(today string) (int, int) {
+	w := e.space
+	if w == nil {
+		return 0, 0
+	}
+	if w.badgeDay != today {
+		w.pending, w.urgent = 0, 0
 		for _, r := range w.items {
 			if r.Kind == "task" && !r.Done && r.Time.First <= today {
-				pending++
+				w.pending++
 				if r.Urgent {
-					urgent++
+					w.urgent++
 				}
 			}
 		}
+		w.badgeDay = today
+	}
+	return w.pending, w.urgent
+}
+func (e *engine) meta() obj {
+	today := e.today()
+	pending, urgent := e.counts(today)
+	skipped := 0
+	if w := e.space; w != nil {
+		skipped = w.skipped
 	}
 	label := ""
-	if g := e.config.Vault; g != nil {
-		label = filepath.Base(filepath.Dir(g.Root))
+	network, paused, initial := false, false, false
+	if e.space != nil {
+		paused, initial = e.space.disconnected, e.space.pendingLoad
 	}
-	return obj{"space": e.spaceName(), "prefs": e.config.Prefs, "platform": "windows", "badge": obj{"pending": pending, "urgent": urgent}, "today": today, "zone": e.loc.String(), "skipped": skipped, "indexDirty": false, "vault": obj{"label": label, "connected": e.config.Vault != nil && !e.needsAccess, "needsAccess": e.needsAccess}}
+	if g := e.config.Vault; g != nil {
+		network = g.Network != ""
+		label = filepath.Base(filepath.Dir(g.Root))
+		if label == "\\" || label == "." {
+			label = filepath.VolumeName(g.Root)
+		}
+		if strings.HasPrefix(label, "\\\\") {
+			label = "NAS"
+		}
+	}
+	return obj{"space": e.spaceName(), "prefs": e.config.Prefs, "platform": "windows", "badge": obj{"pending": pending, "urgent": urgent}, "today": today, "zone": e.loc.String(), "skipped": skipped, "indexDirty": false, "vault": obj{"label": label, "connected": e.config.Vault != nil && !e.needsAccess, "needsAccess": e.needsAccess, "network": network, "paused": paused, "initial": initial}}
 }
 func validSetting(k string, v any) bool {
-	options := map[string]string{"skin": "mist night", "motion": "orbit fixed off", "home": "tasks capture favorites skills", "hotkey": "ctrlOptionQ ctrlShiftSpace optionShiftSpace ctrlOptionSpace none"}
+	options := map[string]string{"orbSize": "small standard large", "skin": "mist night", "motion": "orbit fixed off", "home": "tasks capture favorites skills", "hotkey": "ctrlOptionQ ctrlShiftSpace optionShiftSpace ctrlOptionSpace none"}
 	if has("showOrb keepOpen recap morning", k) {
 		_, ok := v.(bool)
 		return ok
@@ -247,11 +276,7 @@ func (e *engine) connect(unlink bool) (obj, error) {
 		if path == "" {
 			return obj{"cancelled": true}, nil
 		}
-		g, err := inspectRoot(path, false)
-		if err != nil {
-			return nil, err
-		}
-		found, _, skip, err := scan(path, e.clock, false, false)
+		g, err := readWithLimit(networkWait, func(_ progress) (selection, error) { return previewVault(path) })
 		if err != nil {
 			return nil, err
 		}
@@ -262,20 +287,28 @@ func (e *engine) connect(unlink bool) (obj, error) {
 			}
 		}
 		slices.Sort(missing)
-		message := fmt.Sprintf("%s\n\n可读取 %d 条，跳过 %d 项。", path, len(found), skip)
+		message := g.Root
+		if g.Network != "" {
+			message += "\nNAS · " + g.Network + "\n只在此目录读写。草稿、历史原稿和最近移除保留在本机。"
+		} else if g.Identity != "" {
+			found, _, skip, err := scan(g.path(), e.clock, false, false)
+			if err != nil {
+				return nil, err
+			}
+			message += fmt.Sprintf("\n\n可读取 %d 条，跳过 %d 项。", len(found), skip)
+		}
+		if g.Identity == "" {
+			message += "\n将创建 QuickRing 文件夹。"
+		}
 		if len(missing) > 0 {
 			message += "\n将创建 " + strings.Join(missing, "、") + "。"
 		}
-		if !e.host.confirm("连接此 Obsidian 目录？", message+"\n保存时写入 Markdown。仓库已有的同步工具可能传输文件。不会迁移本机记录或发送日程。") {
+		if !e.host.confirm("连接此 Obsidian 目录？", message+"\n保存会直接写入 Markdown，已有同步工具可能传输文件。试用版与正式版独立保存草稿和日历回执，不会自动发送日程。") {
 			return obj{"cancelled": true}, nil
 		}
-		current, err := inspectRoot(path, false)
-		if err != nil || current.Identity != g.Identity || !maps.Equal(current.Children, g.Children) {
-			return nil, lost
-		}
-		full, err := inspectRoot(path, true)
-		if err != nil || full.Identity != g.Identity {
-			return nil, lost
+		full, err := g.prepare()
+		if err != nil {
+			return nil, err
 		}
 		s.Vault = &full
 		s.Active = "vault"
@@ -297,6 +330,19 @@ func (w *workspace) item(q obj, check bool) (*entry, error) {
 	return r, nil
 }
 func (e *engine) execute(q obj) (obj, error) {
+	result, err := e.dispatch(q)
+	if err != nil && e.space != nil && e.space.root.Network != "" {
+		var p *problem
+		if !errors.As(err, &p) && has("save trash restore", str(q, "op")) {
+			err = shareWrite
+		}
+		if errors.As(err, &p) && strings.HasPrefix(p.Code, "NAS") && !has("vault.pick space.choose pick open", str(q, "op")) {
+			e.space.disconnected = true
+		}
+	}
+	return result, err
+}
+func (e *engine) dispatch(q obj) (obj, error) {
 	op := str(q, "op")
 	w := e.space
 	if str(q, "space") != e.spaceName() && !has("boot ready status", op) {
@@ -320,6 +366,8 @@ func (e *engine) execute(q obj) (obj, error) {
 		return obj{"drafts": e.state.Drafts}, nil
 	case "prefs.set":
 		return obj{}, e.pref(q)
+	case "vault.probe":
+		return e.checkShare()
 	case "vault.pick", "vault.unlink":
 		return e.connect(op == "vault.unlink")
 	case "calendar.info", "calendar.connect", "calendar.select", "calendar.disconnect", "calendar.perform", "calendar.export":
@@ -329,7 +377,15 @@ func (e *engine) execute(q obj) (obj, error) {
 		return nil, denied
 	}
 	if w.name == "vault" && has("save trash restore vault.refresh", op) {
-		if err := w.rescan(e.clock, false); err != nil {
+		if w.root.Network != "" {
+			if w.disconnected {
+				return nil, shareUnavailable
+			}
+			if op == "vault.refresh" && !w.pendingLoad && time.Since(w.refreshed) < 30*time.Second {
+				return obj{}, nil
+			}
+		}
+		if err := w.refresh(e.clock, false, true); err != nil {
 			return nil, err
 		}
 	}
@@ -384,20 +440,25 @@ func (e *engine) execute(q obj) (obj, error) {
 		if err != nil || path == "" {
 			return obj{}, err
 		}
-		if !safeDocument(path) {
-			return nil, fail("FILE", "请选择本机普通文档，无法使用快捷方式或程序。")
+		share, err := documentLocation(path, "", true)
+		if err != nil {
+			return nil, err
 		}
-		e.selectedFile = path
+		e.selectedFile, e.selectedShare = path, share
 		return obj{"path": path}, nil
 	case "folder":
+		if yes(q, "versions") {
+			if _, err := directory(w.versions, false); err != nil {
+				return nil, err
+			}
+			return obj{}, e.host.open(w.versions)
+		}
 		if err := w.check(); err != nil {
 			return nil, err
 		}
-		path := w.root.Root
+		path := w.root.path()
 		if yes(q, "skills") {
 			path = filepath.Join(path, folders["skill"])
-		} else if yes(q, "versions") {
-			path = w.versions
 		}
 		if _, err := directory(path, false); err != nil {
 			return nil, err
@@ -429,6 +490,9 @@ func (e *engine) execute(q obj) (obj, error) {
 			if w.name != "vault" || r.Builtin {
 				return nil, denied
 			}
+			if w.root.Network != "" {
+				path = filepath.Join(w.root.Root, folders[r.Kind], r.File)
+			}
 			return obj{}, e.host.open("obsidian://open?path=" + strings.ReplaceAll(url.QueryEscape(filepath.ToSlash(path)), "+", "%20"))
 		}
 		if w.name == "example" || r.Kind != "favorite" {
@@ -441,20 +505,20 @@ func (e *engine) execute(q obj) (obj, error) {
 			}
 			return obj{}, e.host.open(address)
 		}
-		if e.state.Documents[r.ID] != r.Source || !safeDocument(r.Source) {
+		if e.state.Documents[r.ID] != r.Source {
 			return nil, fail("FILE", "请在此电脑上重新选择文档。")
+		}
+		share, err := documentLocation(r.Source, e.state.Shares[r.ID], false)
+		if err != nil {
+			return nil, err
+		}
+		if share != "" {
+			return obj{}, e.host.open(share)
 		}
 		return obj{}, e.host.open(r.Source)
 	default:
 		return nil, denied
 	}
-}
-func safeDocument(path string) bool {
-	if !localPath(path) || !has(".pdf .txt .md .csv .doc .docx .xls .xlsx .ppt .pptx .rtf .odt .ods .png .jpg .jpeg .webp .gif .mp4 .mov .mp3 .wav", strings.ToLower(filepath.Ext(path))) {
-		return false
-	}
-	info, err := os.Lstat(path)
-	return err == nil && info.Mode().IsRegular() && !isSpecial(info)
 }
 func (e *engine) reminder(morning bool) bool {
 	if e.space == nil {
@@ -488,6 +552,7 @@ func (e *engine) updateZone(name string) {
 	}
 	e.loc = z
 	if e.space != nil {
+		e.space.badgeDay = ""
 		for _, r := range e.space.items {
 			if r.Kind == "task" {
 				if v, err := e.resolve(r.Time.Plan, 0); err == nil {

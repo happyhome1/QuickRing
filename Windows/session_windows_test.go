@@ -2,11 +2,13 @@ package main
 
 import (
 	_ "embed"
+	"fmt"
 	"os"
 	"runtime"
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/wailsapp/go-webview2/pkg/edge"
 	"golang.org/x/sys/windows"
@@ -42,17 +44,60 @@ func TestWindowsWebViewSession(t *testing.T) {
 	nativeCheck = sessionCheck
 	defer func() { nativeCheck = old }()
 	const cycleMessage = 0x8081
+	const resumeMessage = 0x8082
+	suspended := false
+	holdIdle := os.Getenv("QUICKRING_HOLD_IDLE") == "1"
 	count := 0
 	var slowest time.Duration
 	var previous time.Time
 	proc := func(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
-		if msg != cycleMessage {
+		if msg == wmStop && wp == 0 && h.testResult == "passed" && holdIdle {
+			holdIdle = false
+			if h.window.Hide() == nil && h.suspendBrowser() {
+				// Allow a profiler to sample just this test and its private
+				// WebView2 process group. No work runs in a background loop.
+				if timer, _, _ := user.NewProc("SetTimer").Call(hwnd, 43, 24000, 0); timer != 0 {
+					fmt.Println("QUICKRING_IDLE_SAMPLE")
+					return 0
+				}
+			}
+		}
+		if msg == wmTimer && wp == 43 {
+			user.NewProc("KillTimer").Call(hwnd, 43)
+			return h.windowProc(hwnd, wmStop, 0, 0)
+		}
+		if msg == wmTimer && wp == 42 {
+			user.NewProc("KillTimer").Call(hwnd, 42)
+			msg = resumeMessage
+		}
+		if msg != cycleMessage && msg != resumeMessage {
 			return h.windowProc(hwnd, msg, wp, lp)
 		}
 		if h.window == nil || !h.ready || h.stopping {
 			return 0
 		}
-		if h.window.Hide() != nil || h.window.Show() != nil {
+		if msg == cycleMessage {
+			if h.window.Hide() != nil {
+				h.testResult = "hide"
+				post.Call(h.hwnd, wmStop, 1, 0)
+				return 0
+			}
+			if count == 2 && h.suspendBrowser() {
+				user.NewProc("SetTimer").Call(hwnd, 42, 850, 0)
+				return 0
+			}
+		} else {
+			view := h.web.GetICoreWebView2_3()
+			if view != nil {
+				var flag int32
+				methods := *(**suspendMethods)(unsafe.Pointer(view))
+				hr, _, _ := methods.isSuspended.Call(uintptr(unsafe.Pointer(view)), uintptr(unsafe.Pointer(&flag)))
+				suspended = hr == 0 && flag != 0
+				view.Release()
+			}
+			h.resumeBrowser()
+		}
+		if h.window.Show() != nil {
 			h.testResult = "controller"
 			post.Call(hwnd, wmStop, 1, 0)
 			return 0
@@ -90,7 +135,7 @@ func TestWindowsWebViewSession(t *testing.T) {
 		h.receive(s, web, args)
 	}
 	err = h.messageLoop()
-	t.Logf("cycles=%d longest interval=%s result=%s", count, slowest, h.testResult)
+	t.Logf("cycles=%d longest interval=%s suspend confirmed=%v result=%s", count, slowest, suspended, h.testResult)
 	if err != nil || count != 150 || slowest > 5*time.Second || !h.guard.start.navigated {
 		t.Fatal("WebView2 session failed", err)
 	}

@@ -207,7 +207,9 @@ function drawFavorites(historyOnly: boolean) {
             ? "减少关键词或标签再试。"
             : historyOnly
               ? "在收藏里查看详情后会出现在这里。"
-              : "支持网页和本地文档。",
+              : isWindows
+                ? "支持网页、本机文档和已映射的 NAS 文档。"
+                : "支持网页和本地文档。",
           "star"
         )
       )
@@ -280,7 +282,7 @@ async function drawFavoriteDetail(token: number) {
     make("h2", "", row.title),
     box("source", icon(row.format === "网页" ? "chain" : "folder"), label(row.source))
   )
-  if (row.tags.length) area.append(chips(row.tags))
+  if (row.tags.length) area.append(linkedTags(row.tags))
   if (row.aliases.length) area.append(label("别名 · " + row.aliases.join("、"), "sub"))
   if (row.body)
     area.append(
@@ -415,7 +417,7 @@ async function drawFavoriteEditor(token: number, isNew: boolean) {
       )
       if (kind === "文档" && meta.space === "example") {
         b.disabled = true
-        b.title = "请在个人空间选择本机文档"
+        b.title = "请在个人空间选择文档"
       }
       format.append(b)
     }
@@ -430,7 +432,7 @@ async function drawFavoriteEditor(token: number, isNew: boolean) {
       }
       if (!source.value.trim()) {
         source.focus()
-        return notifyUser(draft.format === "网页" ? "请输入完整的网页地址" : "请先选择本机文档")
+        return notifyUser(draft.format === "网页" ? "请输入完整的网页地址" : "请先选择文档")
       }
       saveDraft()
       if (
@@ -482,7 +484,13 @@ async function drawFavoriteEditor(token: number, isNew: boolean) {
     input.oninput = saveDraft
     if (input !== memo) handleReturn(input, save)
   }
-  form.append(title, address, box("pair", field("标签", tags), field("别名", aliases)), field("备注", memo))
+  form.append(
+    title,
+    address,
+    box("pair", field("标签", tags), field("别名", aliases)),
+    tagAssist(tags),
+    field("备注", memo)
+  )
   showAddress()
   content.append(
     form,

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"unsafe"
 )
@@ -22,6 +23,9 @@ func fileIdentity(f *os.File) (string, uint32, error) {
 	}
 	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
 		return "", 0, invalid
+	}
+	if strings.HasPrefix(f.Name(), `\\`) && (info.FileIndexLow == 0 && info.FileIndexHigh == 0 || info.FileIndexLow == ^uint32(0) && info.FileIndexHigh == ^uint32(0)) {
+		return "", 0, shareUnsupported
 	}
 	return fmt.Sprintf("%x-%x-%x", info.VolumeSerialNumber, info.FileIndexHigh, info.FileIndexLow), info.NumberOfLinks, nil
 }

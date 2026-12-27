@@ -34,7 +34,9 @@ module.exports = async function withPage(test, reducedMotion = "reduce") {
             ? { op: "_restart" }
             : payload === "APPROVE_TEST"
               ? { op: "_approve" }
-              : JSON.parse(payload),
+              : payload.startsWith("TEST_NAS_")
+                ? { op: payload }
+                : JSON.parse(payload),
           JSON.parse(line),
         ])
         resolve(line)

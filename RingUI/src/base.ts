@@ -17,6 +17,8 @@ type View =
   | "trash"
   | "calendars"
   | "schedule"
+  | "search"
+  | "tagCatalog"
 type Kind = "task" | "capture" | "favorite" | "skill"
 type Plan = {
   mode: "task" | "all_day" | "timed"
@@ -72,6 +74,7 @@ type Preferences = {
   motion: "orbit" | "fixed" | "off"
   home: Home
   showOrb: boolean
+  orbSize: "small" | "standard" | "large"
   keepOpen: boolean
   hotkey: string
   recap: boolean
@@ -80,7 +83,14 @@ type Preferences = {
 }
 type AppMeta = {
   space: Space
-  vault: { connected: boolean; label: string; needsAccess: boolean }
+  vault: {
+    connected: boolean
+    label: string
+    needsAccess: boolean
+    network?: boolean
+    paused?: boolean
+    initial?: boolean
+  }
   prefs: Preferences
   badge: { pending: number; urgent: number }
   today: string
@@ -104,6 +114,7 @@ type Drafts = {
   quick: { quick: string; day: string; urgent: boolean; requestId: string }
   task: {
     title: string
+    tags?: string
     plan: Plan
     urgent: boolean
     requestId: string
@@ -227,6 +238,7 @@ class RingFailure extends Error {
   }
 }
 async function rpc<T = Args>(op: string, args: Args = {}): Promise<T> {
+  if (op === "save" && meta?.space === "vault" && meta.vault.network) await flushDrafts()
   const sequence = ++callCount
   const payload = JSON.stringify({ ...args, v: 1, op, space: meta?.space || "" })
   const response = JSON.parse(await nativeRequest(sequence, payload))
@@ -241,7 +253,11 @@ async function rpc<T = Args>(op: string, args: Args = {}): Promise<T> {
       old.prefs.skin !== meta.prefs.skin ||
       old.prefs.motion !== meta.prefs.motion ||
       old.skipped !== meta.skipped ||
-      old.indexDirty !== meta.indexDirty
+      old.indexDirty !== meta.indexDirty ||
+      old.vault.label !== meta.vault.label ||
+      old.vault.network !== meta.vault.network ||
+      old.vault.paused !== meta.vault.paused ||
+      old.vault.initial !== meta.vault.initial
     ) {
       updateShell(old)
     }
@@ -369,7 +385,20 @@ function notifyUser(text: string, undo?: Action, actionName = "撤销", error = 
 function report(error: unknown) {
   if (error instanceof RingFailure && error.code === "CANCEL") return
   const message = error instanceof RingFailure ? error.message : "操作未完成，请再试一次。"
-  if (error instanceof RingFailure && ["CONFLICT", "MISSING", "CHANGED"].includes(error.code)) {
+  if (
+    error instanceof RingFailure &&
+    error.code.startsWith("NAS") &&
+    meta?.space === "vault" &&
+    meta.vault.network
+  ) {
+    run(() => rpc("status"))
+    notifyUser(
+      message,
+      error.code === "NAS_CHANGED" ? settings : reconnectNAS,
+      error.code === "NAS_CHANGED" ? "检查目录" : "重新载入",
+      true
+    )
+  } else if (error instanceof RingFailure && ["CONFLICT", "MISSING", "CHANGED"].includes(error.code)) {
     notifyUser(
       message,
       async () => {
@@ -440,7 +469,13 @@ async function confirmAction(title: string, note: string, yes: string, danger = 
   )
 }
 function splitTags(value: string) {
-  return value.split(/[\s,，、;；]+/).filter(Boolean)
+  const unique = new Map<string, string>()
+  for (const raw of value.split(/[\s,，、;；]+/)) {
+    const name = raw.replace(/^[#＃]+/u, "").replace(/^quickring\//i, "")
+    const key = name.toLowerCase()
+    if (name && !unique.has(key)) unique.set(key, name)
+  }
+  return [...unique.values()]
 }
 function splitAliases(value: string) {
   return value
@@ -579,10 +614,23 @@ function updateShell(old?: AppMeta) {
   appRoot.dataset.skin = meta.prefs.skin
   const space = find<HTMLButtonElement>(".space-tag")
   space.hidden = !meta.space
-  space.textContent = meta.space === "example" ? "示例" : meta.space === "vault" ? "Obsidian" : "本机"
+  find(".find-all").hidden = !meta.space
+  const network = meta.space === "vault" && meta.vault.network
+  space.textContent = network
+    ? meta.vault.paused
+      ? "NAS 暂停"
+      : meta.vault.initial
+        ? "NAS 连接中"
+        : "NAS"
+    : meta.space === "example"
+      ? "示例"
+      : meta.space === "vault"
+        ? "Obsidian"
+        : "本机"
+  space.classList.toggle("offline", !!network && !!meta.vault.paused)
   space.title = meta.space === "vault" ? meta.vault.label + "/QuickRing" : "切换空间与连接"
   space.classList.toggle("demo", meta.space === "example")
-  const warn = meta.indexDirty || meta.skipped > 0
+  const warn = meta.indexDirty || meta.skipped > 0 || !!meta.vault.paused
   find(".prefs").classList.toggle("warning", warn)
   find(".theme").replaceChildren(icon(meta.prefs.skin === "night" ? "sun" : "moon"))
   if (motion && old?.prefs.motion !== meta.prefs.motion) motion.chooseMode(meta.prefs.motion)
@@ -642,6 +690,7 @@ async function loadForEdit(key: EditKey, id: string, token: number) {
   heading("保留的编辑草稿")
   area.append(box("callout", label(note, "warm")))
   if ("title" in draft) area.append(make("h2", "", draft.title))
+  if (!("body" in draft) && draft.tags) area.append(chips(splitTags(draft.tags)))
   if ("body" in draft)
     area.append(
       make("p", "body-text", draft.body),

@@ -64,7 +64,7 @@ withPage(async ({ page: p, shot }) => {
   )
   if (long) {
     const before = await draws()
-    await p.waitForTimeout(11200)
+    await p.waitForTimeout(process.env.QUICKRING_WINDOWS_TEST === "1" ? 2650 : 11200)
     const after = await draws()
     assert.ok(after > before, "idle transition drawn")
     await p.waitForTimeout(1500)

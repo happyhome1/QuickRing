@@ -24,6 +24,7 @@ async function render() {
   const backButton = find<HTMLButtonElement>(".back")
   backButton.hidden = !stack.length
   find<HTMLButtonElement>(".prefs").disabled = view === "settings"
+  pressed(find<HTMLButtonElement>(".find-all"), view === "search")
   content.dataset.view = view
   content.replaceChildren()
   heading("")
@@ -61,6 +62,10 @@ async function render() {
         return await drawCalendars(token)
       case "schedule":
         return await drawSchedule(token)
+      case "search":
+        return drawSearch()
+      case "tagCatalog":
+        return drawCatalog()
       case "settings":
         return drawSettings()
       case "trash":
@@ -168,17 +173,21 @@ async function onNative(event: UIEventName) {
     return go({ view: "calendars" }, true)
   }
   const refresh =
-    meta.space === "vault" && ["show", "focus", "morning", "tasks", "review", "capture"].includes(event)
+    meta.space === "vault" &&
+    !(meta.vault.network && (event === "focus" || meta.vault.paused)) &&
+    ["show", "focus", "morning", "tasks", "review", "capture"].includes(event)
   if (refresh) {
     try {
       await rpc("vault.refresh")
     } catch (e) {
+      if (meta.vault.network) await rpc("status")
       await go({ view: "settings" })
       report(e)
       return
     }
   } else await rpc("status")
   if (!meta.space) return go({ view: event === "settings" ? "settings" : "welcome" })
+  if (meta.vault.paused && meta.vault.initial && event === "show") return go({ view: "settings" })
   if (event === "focus") {
     if (refresh && ["tasks", "review", "skills", "favorites", "history"].includes(page.view))
       return reloadPage()
@@ -208,6 +217,9 @@ function keydown(e: KeyboardEvent) {
     e.preventDefault()
     if (firstEscape?.()) return
     run(stack.length ? back : fold)
+  } else if (command && e.key.toLowerCase() === "k" && meta.space) {
+    e.preventDefault()
+    if (!e.repeat) run(() => openSearch())
   } else if (command && e.key === ",") {
     e.preventDefault()
     run(settings)
@@ -239,6 +251,8 @@ async function startRing() {
   })
   motion = window.createRing(selectSymbol)
   find(".back").onclick = () => run(back)
+  find(".find-all").title = isWindows ? "搜索与标签  Ctrl+K" : "搜索与标签  ⌘K"
+  find(".find-all").onclick = () => run(() => openSearch())
   find(".prefs").onclick = find(".space-tag").onclick = () => run(settings)
   find(".fold").onclick = find(".hub").onclick = () => run(fold)
   find(".theme").onclick = () =>
@@ -265,7 +279,12 @@ async function startRing() {
   )
   const boot = await rpc<{ drafts: Record<string, string> }>("boot")
   loadDrafts(boot.drafts)
-  await go({ view: meta.space ? meta.prefs.home : "welcome" })
+  if (meta.space === "vault" && meta.vault.initial) {
+    heading("连接 NAS")
+    content.replaceChildren(
+      empty("正在读取上次选择的目录", "本机草稿已载入。连接失败时可切换到个人空间。", "folder")
+    )
+  } else await go({ view: meta.space ? meta.prefs.home : "welcome" })
   window.quickRingEvent = async event => {
     try {
       await onNative(event)

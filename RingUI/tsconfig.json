@@ -11,6 +11,7 @@
   },
   "files": [
     "src/base.ts",
+    "src/tags.ts",
     "src/tasks.ts",
     "src/capture.ts",
     "src/library.ts",

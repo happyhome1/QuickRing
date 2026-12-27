@@ -176,12 +176,20 @@ func (e *engine) calendarRecord(q obj) (*entry, error) {
 	if w == nil || w.name == "example" {
 		return nil, fail("EXAMPLE", "示例空间不允许发送日程。")
 	}
-	if err := w.rescan(e.clock, false); err != nil {
+	if w.disconnected {
+		return nil, shareUnavailable
+	}
+	if err := w.refresh(e.clock, false, true); err != nil {
 		return nil, err
 	}
 	r, err := w.item(q, true)
 	if err != nil {
 		return nil, err
+	}
+	if w.root.Network != "" {
+		if _, err := w.verified(r); err != nil {
+			return nil, err
+		}
 	}
 	if r.Kind != "task" {
 		return nil, denied

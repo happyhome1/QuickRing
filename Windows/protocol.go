@@ -79,7 +79,7 @@ var operations = map[string]string{
 	"space.choose": "name", "prefs.set": "key value", "draft.set": "key value",
 	"day.shift": "day days", "task.default": "day", "task.preview": "quick day plan startOffset endOffset moveTo duration",
 	"tasks": "day review", "list": "scope query filter limit offset tags", "detail": "id visit", "history.clear": "id",
-	"folder": "skills versions", "vault.pick": "", "vault.unlink": "", "vault.note": "id version", "vault.refresh": "",
+	"folder": "skills versions", "vault.pick": "", "vault.unlink": "", "vault.note": "id version", "vault.refresh": "", "vault.probe": "",
 	"calendar.info": "id version", "calendar.connect": "service", "calendar.disconnect": "service", "calendar.select": "service key",
 	"calendar.perform": "id version key service action", "calendar.export": "id version",
 	"copy": "id version body", "open": "id version", "trash": "id version", "restore": "id version",
@@ -115,6 +115,7 @@ func request(payload string) (obj, error) {
 				return nil, denied
 			}
 		case "task.create", "task.edit":
+			fields += "tags "
 			if action == "create" {
 				fields += "sourceID "
 			}

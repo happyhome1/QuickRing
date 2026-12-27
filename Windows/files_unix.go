@@ -39,3 +39,11 @@ func removeIfUnchanged(path, expected string) error {
 	}
 	return os.Remove(path)
 }
+
+func networkPath(path string) (string, error) {
+	if !localPath(path) {
+		return "", shareUnsupported
+	}
+	return "", nil
+}
+func checkProtocol(*os.File) error { return nil }

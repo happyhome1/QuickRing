@@ -1200,3 +1200,181 @@ button.urgent,
   transform: scale(var(--desktop-scale));
   transform-origin: center left;
 }
+
+.space-tag.offline {
+  color: var(--warm);
+  background: var(--warm-bg);
+}
+
+/* Search and tag controls reuse the same panel, with no separate web view. */
+#stamp {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.tag-strip,
+.search-types {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  max-width: 100%;
+  overflow: auto hidden;
+  padding: 3px 2px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-soft) transparent;
+}
+.tag-strip::-webkit-scrollbar {
+  height: 4px;
+}
+.tag-strip::-webkit-scrollbar-thumb {
+  background: var(--border-soft);
+  border-radius: 3px;
+}
+.tag-choice {
+  gap: 6px;
+  font-size: 12px;
+  min-height: 25px;
+  padding: 3px 9px;
+  color: var(--accent);
+  border: 1px solid var(--lines);
+  background: var(--surface);
+  border-radius: 14px;
+}
+.tag-choice > span:first-child {
+  max-width: 128px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tag-count {
+  font-size: 11px;
+  color: var(--sub);
+}
+.tag-choice:hover {
+  background: var(--tint);
+}
+.tag-choice[aria-pressed="true"] {
+  background: var(--ice-solid);
+  color: white;
+  border-color: transparent;
+}
+.tag-choice svg {
+  width: 12px;
+  height: 12px;
+}
+.editor-tags {
+  margin-top: 4px;
+}
+.linked-tags {
+  flex-wrap: wrap;
+  overflow: visible;
+}
+.task-tags .extras {
+  border-top: none;
+}
+.task-tags .extras input {
+  flex: 1;
+}
+.search-types {
+  gap: 3px;
+  margin: -4px 0;
+  justify-content: space-between;
+}
+.search-types .filter {
+  flex: 1 0 auto;
+  padding-inline: 8px;
+  line-height: 1.6;
+}
+.browse-tags {
+  margin: -3px 0;
+  background: transparent;
+}
+.item.found {
+  border-radius: 11px;
+  min-height: 57px;
+  padding: 5px 8px;
+  gap: 11px;
+  border-bottom-color: transparent;
+}
+.item.found.highlighted,
+.item.found:focus-within {
+  background: var(--tint);
+}
+.item.found > span {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 7px;
+  padding: 4px 6px;
+  flex: none;
+  color: var(--accent);
+  background: var(--tint);
+}
+.item.found > .kind-capture {
+  color: var(--done);
+  background: #32b3881a;
+}
+.item.found > .kind-favorite {
+  color: var(--warm);
+  background: var(--warm-bg);
+}
+.item.found > .kind-skill {
+  color: var(--sub);
+  background: var(--inset);
+}
+.quickring-win body,
+.quickring-win #dial-preview {
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+}
+.quickring-win .item-main .title {
+  font-weight: 500;
+}
+.quickring-win .toolbar h1 {
+  font-weight: 600;
+}
+.quickring-win .chip {
+  border-radius: 6px;
+  padding: 2px 6px;
+}
+
+.tag-shelf {
+  gap: 8px;
+  flex: none;
+}
+.tag-shelf .browse-tags {
+  flex: 1;
+  min-width: 0;
+}
+.browse-tags:not(.many) .tag-choice {
+  flex-shrink: 1;
+  min-width: 0;
+}
+.tag-shelf .browse-all {
+  font-size: 12px;
+  gap: 4px;
+  min-height: 26px;
+}
+.browse-all svg {
+  width: 14px;
+  height: 14px;
+}
+.tag-catalog {
+  display: flex;
+  align-items: flex-start;
+  align-content: flex-start;
+  gap: 9px 7px;
+  flex-wrap: wrap;
+  padding: 4px;
+}
+.tag-catalog .tag-choice {
+  min-height: 32px;
+  font-size: 13px;
+}
+.tag-catalog .tag-choice > span:first-child {
+  max-width: 330px;
+}
+.search-types .filter:hover:not([aria-pressed="true"]) {
+  background: var(--inset);
+  color: var(--ink);
+}

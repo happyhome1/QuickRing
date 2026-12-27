@@ -20,7 +20,6 @@ var (
 	getMessage       = user.NewProc("GetMessageW")
 	translateMessage = user.NewProc("TranslateMessage")
 	dispatchMessage  = user.NewProc("DispatchMessageW")
-	invalidate       = user.NewProc("InvalidateRect")
 	createEllipse    = gdi.NewProc("CreateEllipticRgn")
 	deleteGDI        = gdi.NewProc("DeleteObject")
 )
@@ -28,7 +27,6 @@ var (
 const (
 	wmClose          = 0x10
 	wmDestroy        = 0x02
-	wmPaint          = 0x0f
 	wmTimer          = 0x113
 	wmHotKey         = 0x312
 	wmDpiChanged     = 0x2e0
@@ -102,7 +100,7 @@ func registerWindow(instance, icon uintptr, class string, handler func(uintptr, 
 	// WS_EX_TOOLWINDOW | WS_EX_TOPMOST. The compact orb never takes focus.
 	style := uintptr(0x88)
 	if ball {
-		style |= 0x08000000
+		style |= 0x08000000 | 0x00080000 // WS_EX_NOACTIVATE | WS_EX_LAYERED
 	}
 	p := cursorPos()
 	hwnd, _, err := user.NewProc("CreateWindowExW").Call(style, atom, uintptr(unsafe.Pointer(wide("QuickRing · 光圈"))), 0x82000000, uintptr(p.X), uintptr(p.Y), 20, 20, 0, 0, instance, 0)
@@ -200,7 +198,7 @@ func textArray(dest []uint16, s string) { a, _ := windows.UTF16FromString(s); co
 func (h *host) tray(action uintptr, remind bool) bool {
 	n := notifyIcon{hwnd: h.hwnd, id: 1, flags: 7, callback: wmTray, icon: h.icon}
 	n.size = uint32(unsafe.Sizeof(n))
-	textArray(n.tip[:], fmt.Sprintf("光圈 · 未完成 %d · 紧急 %d", h.pending, h.urgent))
+	textArray(n.tip[:], fmt.Sprintf("光圈试用版 · 未完成 %d · 紧急 %d", h.pending, h.urgent))
 	if remind {
 		n.flags |= 16
 		n.infoFlags = 1
@@ -223,7 +221,8 @@ func (h *host) menu() {
 	if h.visible {
 		label = "收起光圈"
 	}
-	for i, name := range []string{label, "我的待办", "快速收录", "收工回顾", "偏好设置", "", "退出光圈"} {
+	tasks := fmt.Sprintf("我的待办    %d 未完成 · %d 紧急", h.pending, h.urgent)
+	for i, name := range []string{label, tasks, "快速收录", "收工回顾", "偏好设置", "", "退出光圈"} {
 		flags := uintptr(0)
 		if name == "" {
 			flags = 0x800

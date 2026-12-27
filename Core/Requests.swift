@@ -40,6 +40,7 @@ enum RequestRules {
             guard raw["tags"] is [String] else { throw invalid }
             fields.insert("tags")
         case ("task", "edit"), ("task", "create"):
+            fields.insert("tags")
             if action == "create" { fields.insert("sourceID") }
             if raw["quick"] != nil {
                 fields.formUnion(["day", "quick", "urgent", "startOffset", "endOffset"])

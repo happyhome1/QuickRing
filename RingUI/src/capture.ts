@@ -53,7 +53,7 @@ function drawCapture(isNew: boolean, edit?: Detail) {
     handleReturn(input, save)
   }
   const tray = box("composer capture-composer", area)
-  const tagRow = box("row extras", icon("hash"), tags)
+  const tagRow = box("capture-tags", box("row extras", icon("hash"), tags), tagAssist(tags))
   const sourceRow = box("row extras", icon("chain"), source)
   tagRow.hidden = !d.tags && !isNew && !edit
   sourceRow.hidden = !d.source && !isNew && !edit
@@ -168,7 +168,7 @@ async function drawCaptureDetail(token: number, edit = false) {
   const area = scrollBox("detail")
   area.append(make("p", "body-text", item.body))
   if (item.source) area.append(box("source", icon("chain"), label(item.source)))
-  if (item.tags.length) area.append(chips(item.tags))
+  if (item.tags.length) area.append(linkedTags(item.tags))
   if (meta.space === "vault") area.append(noteButton(item))
   const active = item.linked?.find(t => !t.done)
   if (item.linked?.length) {

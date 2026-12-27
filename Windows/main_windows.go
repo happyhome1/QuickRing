@@ -18,6 +18,7 @@ import (
 const className = "QuickRing.Windows.Panel.1"
 
 type host struct {
+	suspendRequested                                                   bool
 	hwnd, ball, icon, taskbarMessage, shortcutID                       uintptr
 	shortcut                                                           string
 	anchor                                                             point
@@ -101,7 +102,9 @@ func (h *host) run() (result error) {
 		if err != nil {
 			return err
 		}
-		base = filepath.Join(dir, "QuickRing")
+		// A beta must not write new settings into a stable installation's
+		// strict profile. Keep the single-instance lock shared for hotkeys.
+		base = filepath.Join(dir, "QuickRing-Preview")
 		calendar = &lark{run: runLark}
 	}
 	engine, err := startEngine(base, c, h, calendar)
@@ -281,7 +284,10 @@ func (h *host) didLoad() {
 	h.show("show")
 }
 func (h *host) present() {
+	user.NewProc("KillTimer").Call(h.hwnd, 3)
+	h.resumeBrowser()
 	if h.ball != 0 {
+		h.orb.hover = false
 		showWindow.Call(h.ball, 0)
 	}
 	h.anchor = cursorPos()
@@ -313,9 +319,13 @@ func (h *host) fold() {
 	h.visible = false
 	_ = h.window.Hide()
 	showWindow.Call(h.hwnd, 0)
+	user.NewProc("SetTimer").Call(h.hwnd, 3, 5000, 0)
 	if h.showOrb || !h.trayVisible && h.shortcutID == 0 {
-		h.positionOrb()
-		showWindow.Call(h.ball, 4)
+		if h.positionOrb() {
+			showWindow.Call(h.ball, 4)
+		} else if !h.trayVisible && h.shortcutID == 0 {
+			h.present()
+		}
 	}
 }
 func (h *host) toggle() {
@@ -366,11 +376,18 @@ func (h *host) windowProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 				h.abort("timeout")
 			}
 			post.Call(hwnd, wmStop, 1, 0)
+		} else if wp == 3 {
+			user.NewProc("KillTimer").Call(hwnd, 3)
+			if h.ready && !h.modalOpen {
+				h.suspendBrowser()
+			}
 		} else if wp == 2 && h.ready && !h.modalOpen {
 			if !h.trayVisible {
 				h.trayVisible = h.tray(0, false)
 			}
-			h.send("clock")
+			if h.visible {
+				h.send("clock")
+			}
 			select {
 			case h.requests <- envelope{Payload: "recap"}:
 			default:

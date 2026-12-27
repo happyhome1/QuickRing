@@ -18,7 +18,8 @@ import (
 	"github.com/tc-hib/winres/version"
 )
 
-const release = "0.3.0"
+const release = "0.4.0-beta.1"
+const resourceVersion = "0.4.0.1"
 
 var builds = []struct {
 	arch    winres.Arch
@@ -45,8 +46,8 @@ func resources() {
 		LongPathAware: true, UseCommonControlsV6: true,
 	})
 	var vi version.Info
-	vi.SetFileVersion(release + ".0")
-	vi.SetProductVersion(release + ".0")
+	vi.SetFileVersion(resourceVersion)
+	vi.SetProductVersion(resourceVersion)
 	for key, value := range map[string]string{
 		version.ProductName: "QuickRing", version.FileDescription: "QuickRing · 光圈",
 		version.OriginalFilename: "QuickRing.exe", version.InternalName: "QuickRing", version.FileVersion: release, version.ProductVersion: release,
@@ -73,7 +74,7 @@ func checkPE(data []byte, machine uint16) {
 			panic("missing " + expected)
 		}
 	}
-	for _, private := range []string{"APPROVE_TEST", "/Users/", `C:\Users\`, ".obsidian/workspace.json", "-----BEGIN PRIVATE KEY-----"} {
+	for _, private := range []string{"APPROVE_TEST", "TEST_NAS_", "/Users/", `C:\Users\`, ".obsidian/workspace.json", "-----BEGIN PRIVATE KEY-----"} {
 		if bytes.Contains(data, []byte(private)) {
 			panic("unexpected content in executable")
 		}

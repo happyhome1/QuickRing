@@ -140,6 +140,91 @@ final class Workspace {
         }
         return ["items": views, "day": day, "today": today]
     }
+    // Use only the workspace snapshot. A search never enumerates the vault
+    // or reloads prompt bodies, even when the query changes during IME input.
+    private func search(_ raw: Object, limit: Int, offset: Int) throws -> Object {
+        let tagsOnly = raw.text("scope") == "tags"
+        let filter = raw.text("filter")
+        guard ["", "task", "capture", "favorite", "skill", "untagged"].contains(filter) else {
+            throw RingError("SCOPE", "未知的资料类型。")
+        }
+        let query = raw.text("query").trimmed
+        if tagsOnly {
+            var filter = String(query.folded.drop(while: { $0 == "#" || $0 == "＃" }))
+            if filter.hasPrefix("quickring/") { filter.removeFirst(10) }
+            var usage: [String: (name: String, count: Int)] = [:]
+            for row in entries.values where row.kind != .skill {
+                for name in row.tags {
+                    let key = name.folded
+                    guard filter.isEmpty || key.contains(filter) else { continue }
+                    let value = usage[key] ?? (name: name, count: 0)
+                    usage[key] = (min(name, value.name), value.count + 1)
+                }
+            }
+            let n = min(100, max(1, raw["limit"] as? Int ?? 64))
+            let result: [Object] = usage.values.sorted {
+                $0.count == $1.count ? $0.name < $1.name : $0.count > $1.count
+            }.dropFirst(offset).prefix(n).map { ["name": $0.name, "count": $0.count] }
+            return ["facets": result, "total": usage.count]
+        }
+        let terms = query.folded.split(whereSeparator: \.isWhitespace).map(String.init)
+        var tags = raw.strings("tags").map(\.folded)
+        guard terms.count + tags.count <= 32, query.count <= 400 else {
+            throw RingError("SEARCH", "请减少关键词或标签。")
+        }
+        var words = [String]()
+        for term in terms {
+            if term.first == "#" || term.first == "＃" {
+                let tag = String(term.drop(while: { $0 == "#" || $0 == "＃" }))
+                tags.append(tag.hasPrefix("quickring/") ? String(tag.dropFirst(10)) : tag)
+            } else { words.append(term) }
+        }
+        var usage: [String: (name: String, count: Int)] = [:]
+        var matches: [(row: Entry, score: Int)] = []
+        for row in entries.values {
+            if filter == "untagged" {
+                if row.kind == .skill || !row.tags.isEmpty { continue }
+            } else if !filter.isEmpty && row.kind.rawValue != filter { continue }
+            if !tags.allSatisfy({ tag in row.tags.contains { $0.folded == tag } }) { continue }
+            var score = 0
+            if !words.isEmpty {
+                let fields = row.kind == .skill ? [row.title] :
+                    [row.title, row.aliases.joined(separator: "\n"), row.tags.joined(separator: "\n"),
+                     row.body, row.source]
+                var cached = [Int: String]()
+                let hit = words.allSatisfy { word in
+                    for (i, text) in fields.enumerated() where !text.isEmpty {
+                        let lowered = cached[i] ?? text.folded
+                        cached[i] = lowered
+                        if lowered.contains(word) {
+                            score += i == 0 && lowered == word ? 12 : 8 - i
+                            return true
+                        }
+                    }
+                    return false
+                }
+                if !hit { continue }
+            }
+            if row.kind != .skill {
+                for name in row.tags {
+                    let key = name.folded, value = usage[key] ?? (name: name, count: 0)
+                    usage[key] = (min(name, value.name), value.count + 1)
+                }
+            }
+            matches.append((row, score))
+        }
+        let facets: [Object] = usage.values.sorted {
+            $0.count == $1.count ? $0.name < $1.name : $0.count > $1.count
+        }.prefix(24).map { ["name": $0.name, "count": $0.count] }
+        matches.sort {
+            if $0.score != $1.score { return $0.score > $1.score }
+            if $0.row.created != $1.row.created { return $0.row.created > $1.row.created }
+            return $0.row.id < $1.row.id
+        }
+        let views = matches.dropFirst(offset).prefix(limit).map { $0.row.brief }
+        return ["items": views, "total": matches.count, "facets": facets, "tags": [String](), "skipped": skipped]
+    }
+
     func collection(_ raw: Object, clock: TimeRules) throws -> Object {
         let limit = min(100, max(1, raw["limit"] as? Int ?? 30))
         let offset = max(0, raw["offset"] as? Int ?? 0)
@@ -148,6 +233,8 @@ final class Workspace {
         var rows: [Entry]
         var tags = [String]()
         switch scope {
+        case "tags", "search":
+            return try search(raw, limit: limit, offset: offset)
         case "skills":
             try refreshSkills(clock)
             rows = entries.values.filter {
@@ -241,6 +328,7 @@ final class Workspace {
                     throw RingError("SOURCE", "关联收录已移除，请先恢复原文。")
                 }
                 if let active = currentTask(capture.id) { return ["item": active.brief, "linked": true] }
+                value.tags = capture.tags
                 value.sourceID = capture.id
                 value.source = "[[QuickRing/快速收录/\((capture.file as NSString).deletingPathExtension)]]"
             }
@@ -255,6 +343,7 @@ final class Workspace {
                 value.plan = try clock.resolve(Plan.read(raw.object("plan"))).plan
             }
             value.urgent = raw.flag("urgent")
+            if raw["tags"] != nil { value.tags = try cleanList(raw.strings("tags"), tags: true) }
         case (.capture, "create"), (.capture, "edit"):
             value.body = try raw.text("body").checked(60_000, multiline: true)
             let line = value.body.trimmed.split(whereSeparator: \.isNewline).first ?? ""

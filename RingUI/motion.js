@@ -119,6 +119,7 @@ window.createRing = function (choose) {
       glass = $(".glint"),
       paint = createLens()
     const panel = $(".library")
+    const compact = !!window.chrome?.webview
     const angle = i => 30 + 60 * i,
       mod = (a, b) => ((a % b) + b) % b
     const shortest = (from, to) => mod(to - from + 180, 360) - 180
@@ -220,21 +221,24 @@ window.createRing = function (choose) {
       else glass.style.opacity = String(0.26 + expansion * 0.28)
       const flag = String(moving || !!handle?.drag)
       if (stage.dataset.moving !== flag) stage.dataset.moving = flag
-      if (!moving && !handle && now - lastActive > 10000) {
+      if (!moving && !handle && now - lastActive > (compact ? 1800 : 10000)) {
         stop()
         return
       }
       const fast = moving || handle?.drag || energy > 0.015 || expansion > 0.024
-      if (now - painted >= (fast ? 13 : 39)) {
+      if (now - painted >= (fast ? 13 : compact ? 65 : 39)) {
         paint(clock, expansion, travel)
         painted = now
       }
       if (fast) start()
       else
-        timeout = setTimeout(() => {
-          timeout = 0
-          start()
-        }, 27)
+        timeout = setTimeout(
+          () => {
+            timeout = 0
+            start()
+          },
+          compact ? 54 : 27
+        )
     }
     function nudge(amount = 1) {
       lastActive = performance.now()
@@ -477,7 +481,14 @@ window.createRing = function (choose) {
     for (const name of ["keydown", "pointerdown", "wheel"])
       root.addEventListener(
         name,
-        () => {
+        event => {
+          if (
+            compact &&
+            event.target instanceof HTMLElement &&
+            event.target.matches("input,textarea,select") &&
+            event.key !== "Tab"
+          )
+            return
           lastActive = performance.now()
           start()
         },

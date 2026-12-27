@@ -12,6 +12,19 @@ type CalendarChoice = Destination & {
 type SyncPreview = { targets: CalendarChoice[]; title: string; period: string; eligible: boolean }
 const providers = { feishu: "飞书", apple: "Apple 日历", google: "Google 日历" }
 
+async function reconnectNAS() {
+  if (meta.space !== "vault" || !meta.vault.network) return
+  await exclusive(async () => {
+    await flushDrafts()
+    const initial = meta.vault.initial
+    const answer = await rpc<{ skipped: number }>("rescan")
+    if (initial) await go({ view: meta.prefs.home })
+    else await reloadPage()
+    notifyUser(
+      answer.skipped ? "NAS 已连接，跳过 " + answer.skipped + " 项" : "NAS 已重新载入，草稿需手动保存"
+    )
+  })
+}
 function changeVault(action: "pick" | "unlink") {
   return exclusive(async () => {
     await flushDrafts()

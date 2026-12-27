@@ -10,6 +10,7 @@ swift build --product QuickRingChecks -j 4
 .build/debug/QuickRing.app/Contents/MacOS/QuickRing --self-test
 node Tests/ui.cjs
 node Tests/connections.cjs
+node Tests/tags.cjs
 bash Scripts/scope-check.sh
 bash Scripts/apple-check.sh
 if [[ "${1:-}" == "--long" ]]; then

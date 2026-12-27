@@ -114,10 +114,28 @@ func TestMain(m *testing.M) {
 		}
 	}
 	boot()
+	var shareStatus string
+	realResolver := resolveShare
+	picked, _ := h.pick(true)
+	resolveShare = func(path string) (string, error) {
+		if path == picked && shareStatus != "" {
+			switch shareStatus {
+			case "TEST_NAS_OFFLINE":
+				return "", shareUnavailable
+			case "TEST_NAS_CHANGED":
+				return filepath.Join(base, "other", "QuickRing"), nil
+			default:
+				return path, nil
+			}
+		}
+		return realResolver(path)
+	}
 	in := bufio.NewScanner(os.Stdin)
 	in.Buffer(make([]byte, 8192), 2<<20)
 	for in.Scan() {
 		switch in.Text() {
+		case "TEST_NAS_ONLINE", "TEST_NAS_OFFLINE", "TEST_NAS_CHANGED":
+			shareStatus = in.Text()
 		case "TEST_DIRECTORY":
 			path, _ := h.pick(true)
 			fmt.Println(jsonText(obj{"ok": true, "data": obj{"path": path}}))
